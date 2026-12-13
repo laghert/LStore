@@ -1,0 +1,16 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=LStore
+GenericName=App Store
+GenericName[pl]=Sklep z aplikacjami
+Comment=CrystalDE App Store for Linux (Flathub / Flatpak)
+Comment[pl]=Sklep z aplikacjami Linux (Flathub / Flatpak)
+Exec=lstore
+TryExec=lstore
+Icon=lstore
+Terminal=false
+Categories=System;PackageManager;Settings;
+Keywords=store;app;apps;flatpak;flathub;install;sklep;programy;
+StartupNotify=true
+StartupWMClass=dev.crystalde.LStore
