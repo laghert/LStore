@@ -97,6 +97,9 @@ pub enum ButtonState {
     Busy(Option<u32>),
 }
 
+/// Odświeżenie widżetu; `false`, gdy widżetu już nie ma.
+pub type Watcher = Box<dyn Fn(&Store) -> bool>;
+
 pub struct Store {
     pub window: gtk4::ApplicationWindow,
     app: gtk4::Application,
@@ -124,7 +127,7 @@ pub struct Store {
     history: RefCell<Vec<Page>>,
     page: RefCell<Page>,
     /// Przyciski i paski widoczne na ekranie; odświeżane przy każdej zmianie stanu.
-    pub watchers: RefCell<Vec<Box<dyn Fn(&Store) -> bool>>>,
+    pub watchers: RefCell<Vec<Watcher>>,
 }
 
 fn favorites_path() -> PathBuf {
