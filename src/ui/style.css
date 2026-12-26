@@ -148,3 +148,14 @@ button.package-row:hover { background: #221d38; border-color: rgba(255, 143, 208
 .log { color: #b9b2d6; }
 .warning { color: #f5c451; }
 .waiting { padding: 14px 4px; }
+
+.drop-zone {
+  border: 2px dashed rgba(255, 143, 208, 0.45); border-radius: 24px; padding: 30px 24px;
+  background: linear-gradient(135deg, rgba(139, 92, 246, 0.16), rgba(255, 143, 208, 0.08));
+}
+.source-deb { color: #f06482; }
+.source-rpm { color: #968cff; }
+.source-appimage { color: #be8cff; }
+.source-windows { color: #c3c9da; }
+.source-arch { color: #64c8f0; }
+.source-flatpak { color: #50d7c8; }

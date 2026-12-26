@@ -9,7 +9,7 @@ use gtk4::prelude::*;
 use gtk4::{gio, glib};
 
 use super::widgets::{action_button, app_row, apply_state, icon, label, line, paragraph, remote_picture, set_icon};
-use super::{ButtonState, Page, Store, background, packages};
+use super::{ButtonState, Page, Store, background, files, packages};
 use crate::catalog::{App, Catalog};
 use crate::{flatpak, online};
 
@@ -129,6 +129,7 @@ pub fn build(store: &Rc<Store>, page: &Page) -> gtk4::Widget {
     match page {
         Page::Packages(query) => return packages::browse(store, query),
         Page::Package(name) => return packages::details(store, name),
+        Page::Files => return files::page(store),
         _ => {}
     }
     if store.loading.get() {
@@ -163,7 +164,7 @@ pub fn build(store: &Rc<Store>, page: &Page) -> gtk4::Widget {
             app_grid(store, &format!("Aplikacje dla „{query}”"), ids, false)
         }
         // obsłużone wyżej
-        Page::Packages(_) | Page::Package(_) => gtk4::Box::default().upcast(),
+        Page::Packages(_) | Page::Package(_) | Page::Files => gtk4::Box::default().upcast(),
         Page::Favorites => {
             let mut ids: Vec<String> = store
                 .favorites
@@ -652,7 +653,8 @@ fn installed(store: &Rc<Store>, catalog: &Catalog, updates_only: bool) -> gtk4::
         .cloned()
         .collect();
     apps.sort_by_cached_key(|a| a.name.to_lowercase());
-    let others = !updates_only && !store.packages_installed.borrow().is_empty();
+    let others = !updates_only
+        && (!store.packages_installed.borrow().is_empty() || !crate::amethyst::installed().is_empty());
     if apps.is_empty() && !others {
         return if updates_only {
             status("emblem-ok-symbolic", "Wszystko aktualne", "Nowe wersje pojawią się tutaj.").upcast()
@@ -684,6 +686,7 @@ fn installed(store: &Rc<Store>, catalog: &Catalog, updates_only: bool) -> gtk4::
     // na górze, bo lista flatpaków bywa długa
     if !updates_only {
         page.append(&packages::installed_section(store));
+        page.append(&files::installed_section(store));
     }
 
     for app in apps {

@@ -1,5 +1,6 @@
 //! LStore: sklep CrystalDE. Flatpaki przez libflatpak, reszta przez lpm (GTK4 + Calcite).
 
+mod amethyst;
 mod catalog;
 mod flatpak;
 mod island;
@@ -30,7 +31,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
             out.search = it.next();
         } else if let Some(q) = a.strip_prefix("--search=") {
             out.search = Some(q.to_string());
-        } else if a.ends_with(".flatpakref") || a.ends_with(".flatpak") {
+        } else if a.ends_with(".flatpakref") || a.ends_with(".flatpak") || amethyst::Kind::from_path(&a).is_some() {
             out.file = Some(PathBuf::from(a));
         }
     }

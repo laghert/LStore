@@ -7,6 +7,7 @@ use gtk4::prelude::*;
 
 use super::widgets::{label, line, paragraph};
 use super::{Page, Store, background};
+use crate::amethyst;
 use crate::lpm::{self, Entry, Package};
 
 const FILTERS: [(&str, &str); 6] = [
@@ -264,7 +265,7 @@ pub fn installed_section(store: &Rc<Store>) -> gtk4::Box {
 }
 
 /// Dziennik trwającej albo ostatniej pracy `lpm`.
-fn job_panel(store: &Rc<Store>, key: &str) -> gtk4::Box {
+pub fn job_panel(store: &Rc<Store>, key: &str) -> gtk4::Box {
     let title = line("", "name");
     let spinner = gtk4::Spinner::new();
     let cancel = gtk4::Button::builder().label("Przerwij").css_classes(["link"]).build();
@@ -361,6 +362,16 @@ pub fn details(store: &Rc<Store>, name: &str) -> gtk4::Widget {
             let v = &package.variants[selected.get()];
             let size = if v.size_mb == 0 { String::new() } else { format!("  ·  {} MB", v.size_mb) };
             facts.set_text(&format!("{}  ·  wersja {}{size}", v.id, v.version));
+            if v.source == "aur" && !v.installed && amethyst::missing(amethyst::Kind::Aur).is_none() {
+                action.set_label("Zainstaluj (Amethyst)");
+                action.set_sensitive(true);
+                facts.set_text(&format!("{}  ·  wersja {}{size}", v.id, v.version));
+                reason.set_text("AUR to skrypty od użytkowników. Instaluje się w kontenerze Archa.");
+                reason.set_visible(true);
+                command.set_text(&format!("$ amethyst aur {}", v.id));
+                command.set_visible(true);
+                return;
+            }
             action.set_label(if v.installed { "Usuń" } else { "Zainstaluj" });
             action.set_sensitive(v.why_not.is_none());
             reason.set_text(v.why_not.as_deref().unwrap_or(""));
@@ -412,7 +423,11 @@ pub fn details(store: &Rc<Store>, name: &str) -> gtk4::Widget {
         let (this, package, selected) = (store.clone(), package.clone(), selected.clone());
         action.connect_clicked(move |_| {
             let v = &package.variants[selected.get()];
-            this.change_package(v.installed, &v.source, &v.id, &package.name);
+            if v.source == "aur" && !v.installed && amethyst::missing(amethyst::Kind::Aur).is_none() {
+                this.install_aur(&v.id, &package.name);
+            } else {
+                this.change_package(v.installed, &v.source, &v.id, &package.name);
+            }
         });
     }
     page.append(&job_panel(store, &package.name));

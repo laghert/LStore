@@ -1,5 +1,6 @@
 //! Okno, nawigacja i stan: co jest zainstalowane i co właśnie się dzieje.
 
+mod files;
 mod packages;
 mod pages;
 mod widgets;
@@ -16,7 +17,7 @@ use gtk4::{gdk, gio, glib};
 
 use crate::catalog::Catalog;
 use crate::flatpak::{self, Action, Event, Installed, Job};
-use crate::{island, lpm, online};
+use crate::{amethyst, island, lpm, online};
 
 pub fn setup_style() {
     if let Some(settings) = gtk4::Settings::default() {
@@ -57,6 +58,8 @@ pub enum Page {
     /// Pakiety z `lpm`; puste zapytanie to strona startowa działu.
     Packages(String),
     Package(String),
+    /// Instalacja z pliku (Amethyst).
+    Files,
     Favorites,
     Installed,
     Updates,
@@ -70,18 +73,20 @@ impl Page {
             Page::Home => Some(0),
             Page::Categories | Page::Category(..) => Some(1),
             Page::Packages(_) | Page::Package(_) => Some(2),
-            Page::Favorites => Some(3),
-            Page::Installed => Some(4),
-            Page::Updates => Some(5),
+            Page::Files => Some(3),
+            Page::Favorites => Some(4),
+            Page::Installed => Some(5),
+            Page::Updates => Some(6),
             Page::Search(_) | Page::All(_) | Page::Details(_) => None,
         }
     }
 }
 
-const NAV: [(&str, &str, Page); 6] = [
+const NAV: [(&str, &str, Page); 7] = [
     ("user-home-symbolic", "Odkrywaj", Page::Home),
     ("view-app-grid-symbolic", "Kategorie", Page::Categories),
     ("package-x-generic-symbolic", "Pakiety", Page::Packages(String::new())),
+    ("document-open-symbolic", "Pliki", Page::Files),
     ("starred-symbolic", "Ulubione", Page::Favorites),
     ("folder-download-symbolic", "Zainstalowane", Page::Installed),
     ("software-update-available-symbolic", "Aktualizacje", Page::Updates),
@@ -225,7 +230,7 @@ impl Store {
                 let row = gtk4::Box::builder().spacing(12).build();
                 row.append(&gtk4::Image::from_icon_name(icon));
                 row.append(&gtk4::Label::builder().label(*label).xalign(0.0).hexpand(true).build());
-                if i == 5 {
+                if i == 6 {
                     row.append(&updates_badge);
                 }
                 let button = gtk4::Button::builder().child(&row).css_classes(["nav"]).build();
@@ -618,11 +623,26 @@ impl Store {
         if self.package_busy() {
             return;
         }
-        let cancel = lpm::Cancel::default();
         let verb = if remove { "Usuwanie" } else { "Instalacja" };
         let title = format!("{verb}: {name} ({source})");
+        let key = name.clone();
+        self.start_job(key, title, move |lines, cancel| lpm::change(remove, &source, &id, &name, lines, cancel));
+    }
+
+    /// Jedna praca `lpm` albo Amethysta naraz, z dziennikiem i możliwością przerwania.
+    fn start_job(
+        self: &Rc<Self>,
+        key: String,
+        title: String,
+        work: impl FnOnce(async_channel::Sender<String>, &lpm::Cancel) -> Result<(), String> + Send + 'static,
+    ) {
+        if self.package_busy() {
+            self.toast("Poczekaj, aż skończy się poprzednia praca");
+            return;
+        }
+        let cancel = lpm::Cancel::default();
         *self.package_job.borrow_mut() = Some(PackageJob {
-            key: name.clone(),
+            key,
             title: title.clone(),
             lines: Vec::new(),
             running: true,
@@ -646,7 +666,7 @@ impl Store {
         });
         let this = self.clone();
         background(
-            move || lpm::change(remove, &source, &id, &name, tx, &cancel),
+            move || work(tx, &cancel),
             move |result| {
                 let message = match &result {
                     Ok(()) => format!("{title} — gotowe"),
@@ -660,7 +680,8 @@ impl Store {
                 // stan „zainstalowany” w wynikach jest już nieaktualny
                 this.package_results.borrow_mut().clear();
                 this.refresh_packages();
-                if matches!(*this.page.borrow(), Page::Search(_) | Page::Packages(_) | Page::Installed) {
+                let page = this.page.borrow().clone();
+                if matches!(page, Page::Search(_) | Page::Packages(_) | Page::Installed) {
                     this.render(gtk4::StackTransitionType::None);
                 }
                 if this.tasks.borrow().is_empty() && !this.window.is_visible() {
@@ -668,6 +689,72 @@ impl Store {
                 }
             },
         );
+    }
+
+    // --- Amethyst ------------------------------------------------------------
+
+    fn install_file(self: &Rc<Self>, path: PathBuf, name: String, kind: amethyst::Kind) {
+        if let Some(why) = amethyst::missing(kind) {
+            self.toast(&format!("Nie mogę zainstalować {name}: {why}"));
+            return;
+        }
+        let this = self.clone();
+        self.confirm(
+            &format!("Zainstalować {name}?"),
+            &format!(
+                "{}: {}.\nInstalacja uruchamia zawartość pliku. Instaluj tylko pliki, którym ufasz.",
+                kind.title(),
+                kind.how()
+            ),
+            "Zainstaluj",
+            move || {
+                let (path, title) = (path.clone(), format!("Instalacja: {name}"));
+                this.open_root(Page::Files);
+                this.start_job(files::JOB.into(), title, move |lines, cancel| {
+                    amethyst::install_file(&path, lines, cancel)
+                });
+            },
+        );
+    }
+
+    pub fn install_aur(self: &Rc<Self>, id: &str, name: &str) {
+        let (this, id, name) = (self.clone(), id.to_string(), name.to_string());
+        self.confirm(
+            &format!("Zainstalować {name} z AUR?"),
+            "To skrypt od użytkowników, który zostanie zbudowany i uruchomiony w kontenerze Archa bez przeglądania.",
+            "Zainstaluj",
+            move || {
+                let id = id.clone();
+                this.start_job(name.clone(), format!("Instalacja: {name} (AUR)"), move |lines, cancel| {
+                    amethyst::install_aur(&id, lines, cancel)
+                });
+            },
+        );
+    }
+
+    pub fn remove_file_app(self: &Rc<Self>, record: &amethyst::Record) {
+        let (this, record) = (self.clone(), record.clone());
+        self.confirm(
+            &format!("Odinstalować {}?", record.name),
+            "Amethyst usunie program i jego wpis w menu.",
+            "Odinstaluj",
+            move || {
+                let id = record.id.clone();
+                this.start_job(files::JOB.into(), format!("Usuwanie: {}", record.name), move |lines, cancel| {
+                    amethyst::remove(&id, lines, cancel)
+                });
+            },
+        );
+    }
+
+    pub fn setup_amethyst(self: &Rc<Self>, kind: &'static str) {
+        self.start_job(files::JOB.into(), format!("Przygotowanie: {kind}"), move |lines, cancel| {
+            amethyst::setup(kind, lines, cancel)
+        });
+    }
+
+    pub fn update_amethyst(self: &Rc<Self>) {
+        self.start_job(files::JOB.into(), "Aktualizacja programów Amethysta".into(), amethyst::update);
     }
 
     pub fn cancel_package(&self) {
@@ -762,8 +849,12 @@ impl Store {
 
     pub fn open_file(self: &Rc<Self>, path: PathBuf) {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        if let Some(kind) = amethyst::Kind::from_path(&name) {
+            self.install_file(path, name, kind);
+            return;
+        }
         if !name.ends_with(".flatpak") && !name.ends_with(".flatpakref") {
-            self.toast("To nie jest plik .flatpak ani .flatpakref");
+            self.toast("Tego rodzaju pliku sklep nie instaluje");
             return;
         }
         let this = self.clone();

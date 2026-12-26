@@ -168,6 +168,8 @@ impl Cancel {
     pub fn cancel(&self) {
         if let Ok(mut child) = self.0.lock() {
             if let Some(child) = child.as_mut() {
+                // cała grupa, żeby nie zostały dzieci: pacman, podman, apt
+                let _ = Command::new("kill").args(["-TERM", "--", &format!("-{}", child.id())]).status();
                 let _ = child.kill();
             }
         }
@@ -213,7 +215,14 @@ pub fn change(
     if !remove {
         command.args(["--as", name]);
     }
+    stream(command, lines, cancel)
+}
+
+/// Uruchamia polecenie, oddaje jego wiersze na bieżąco i pozwala je przerwać.
+pub fn stream(mut command: Command, lines: async_channel::Sender<String>, cancel: &Cancel) -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
     let mut child = command
+        .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
