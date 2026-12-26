@@ -1,6 +1,6 @@
 //! LStore: sklep CrystalDE. Flatpaki przez libflatpak, reszta przez lpm (GTK4 + Calcite).
 
-mod amethyst;
+mod external;
 mod catalog;
 mod flatpak;
 mod island;
@@ -20,6 +20,7 @@ const APP_ID: &str = "dev.crystalde.LStore";
 #[derive(Debug, Default, PartialEq)]
 struct Args {
     search: Option<String>,
+    page: Option<String>,
     file: Option<PathBuf>,
 }
 
@@ -31,7 +32,11 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
             out.search = it.next();
         } else if let Some(q) = a.strip_prefix("--search=") {
             out.search = Some(q.to_string());
-        } else if a.ends_with(".flatpakref") || a.ends_with(".flatpak") || amethyst::Kind::from_path(&a).is_some() {
+        } else if a == "--page" {
+            out.page = it.next();
+        } else if let Some(p) = a.strip_prefix("--page=") {
+            out.page = Some(p.to_string());
+        } else if a.ends_with(".flatpakref") || a.ends_with(".flatpak") || external::Kind::from_path(&a).is_some() {
             out.file = Some(PathBuf::from(a));
         }
     }
@@ -57,6 +62,9 @@ fn main() -> glib::ExitCode {
         store.present();
         if let Some(q) = args.search {
             store.search(&q);
+        }
+        if let Some(p) = args.page {
+            store.open_initial_page(&p);
         }
         if let Some(file) = args.file {
             // Ścieżka względem katalogu, z którego uruchomiono drugą kopię.

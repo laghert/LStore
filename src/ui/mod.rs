@@ -1,8 +1,15 @@
-//! Okno, nawigacja i stan: co jest zainstalowane i co właśnie się dzieje.
+//! Okno, pasek boczny, nawigacja i stan aplikacji LStore (kierunek D).
 
+mod categories;
+mod details;
 mod files;
+mod home;
+mod installed;
 mod packages;
 mod pages;
+mod search;
+mod state;
+mod theme;
 mod widgets;
 
 use std::cell::{Cell, RefCell};
@@ -11,24 +18,21 @@ use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::sync::mpsc::Sender;
 
-use calcite::indicator::IndicatorBox;
 use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
 
 use crate::catalog::Catalog;
 use crate::flatpak::{self, Action, Event, Installed, Job};
-use crate::{amethyst, island, lpm, online};
+use crate::{external, island, lpm, online};
+
+pub use state::{ButtonState, PackageJob, Page, Task, Watcher};
+use state::{NAV_PRIMARY, NAV_SECONDARY};
 
 pub fn setup_style() {
-    if let Some(settings) = gtk4::Settings::default() {
-        #[allow(deprecated)] // bez libadwaity to nadal jedyny przełącznik ciemnego motywu
-        settings.set_gtk_application_prefer_dark_theme(true);
-    }
     let Some(display) = gdk::Display::default() else { return };
-    calcite::style::install(&display);
-    let css = gtk4::CssProvider::new();
-    css.load_from_string(include_str!("style.css"));
-    gtk4::style_context_add_provider_for_display(&display, &css, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    let mode = theme::preferred_mode();
+    let accent = theme::user_accent();
+    theme::install(&display, mode, &accent);
 }
 
 /// Uruchamia blokującą pracę w tle i oddaje wynik w wątku interfejsu.
@@ -47,96 +51,18 @@ pub fn background<T: Send + 'static>(
     });
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum Page {
-    Home,
-    Categories,
-    Category(&'static str, &'static str),
-    Search(String),
-    /// Wszystkie flatpaki pasujące do zapytania.
-    All(String),
-    /// Pakiety z `lpm`; puste zapytanie to strona startowa działu.
-    Packages(String),
-    Package(String),
-    /// Instalacja z pliku (Amethyst).
-    Files,
-    Favorites,
-    Installed,
-    Updates,
-    Details(String),
-}
-
-impl Page {
-    /// Pozycja w menu bocznym, pod którą leży strona.
-    fn nav(&self) -> Option<usize> {
-        match self {
-            Page::Home => Some(0),
-            Page::Categories | Page::Category(..) => Some(1),
-            Page::Packages(_) | Page::Package(_) => Some(2),
-            Page::Files => Some(3),
-            Page::Favorites => Some(4),
-            Page::Installed => Some(5),
-            Page::Updates => Some(6),
-            Page::Search(_) | Page::All(_) | Page::Details(_) => None,
-        }
-    }
-}
-
-const NAV: [(&str, &str, Page); 7] = [
-    ("user-home-symbolic", "Odkrywaj", Page::Home),
-    ("view-app-grid-symbolic", "Kategorie", Page::Categories),
-    ("package-x-generic-symbolic", "Pakiety", Page::Packages(String::new())),
-    ("document-open-symbolic", "Pliki", Page::Files),
-    ("starred-symbolic", "Ulubione", Page::Favorites),
-    ("folder-download-symbolic", "Zainstalowane", Page::Installed),
-    ("software-update-available-symbolic", "Aktualizacje", Page::Updates),
-];
-
-pub struct Task {
-    pub title: String,
-    /// Aplikacje, których dotyczy zadanie.
-    pub ids: Vec<String>,
-    pub fraction: f64,
-    pub status: String,
-    cancel: libflatpak::gio::Cancellable,
-}
-
-/// Instalowanie albo usuwanie przez `lpm`; jedno naraz.
-pub struct PackageJob {
-    /// Nazwa pakietu.
-    pub key: String,
-    pub title: String,
-    pub lines: Vec<String>,
-    pub running: bool,
-    cancel: lpm::Cancel,
-}
-
-/// Co pokazuje przycisk przy aplikacji.
-#[derive(Debug, PartialEq)]
-pub enum ButtonState {
-    Get,
-    Open,
-    Update,
-    Busy(Option<u32>),
-}
-
-/// Odświeżenie widżetu; `false`, gdy widżetu już nie ma.
-pub type Watcher = Box<dyn Fn(&Store) -> bool>;
-
 pub struct Store {
-    /// Dla widżetów, które budują się od nowa przy zmianie stanu.
     pub this: Weak<Store>,
-    /// Rośnie, gdy `lpm` przyniesie coś nowego.
     pub lpm_revision: Cell<u64>,
-    /// `None`: zapytanie jest w drodze.
     package_results: RefCell<HashMap<String, Option<Result<lpm::Results, String>>>>,
     pub packages_installed: RefCell<Vec<lpm::Entry>>,
     pub package_job: RefCell<Option<PackageJob>>,
     package_wait: Cell<u64>,
+    pub offline: Cell<bool>,
+
     pub window: gtk4::ApplicationWindow,
     app: gtk4::Application,
     content: gtk4::Stack,
-    nav: IndicatorBox,
     nav_buttons: Vec<gtk4::Button>,
     updates_badge: gtk4::Label,
     search_entry: gtk4::SearchEntry,
@@ -145,7 +71,6 @@ pub struct Store {
     queue_bar: gtk4::ProgressBar,
     toast_box: gtk4::Revealer,
     toast_label: gtk4::Label,
-    /// Numer ostatniego powiadomienia: tylko jego licznik je chowa.
     toast_seq: Rc<Cell<u64>>,
 
     pub catalog: RefCell<Rc<Catalog>>,
@@ -158,24 +83,7 @@ pub struct Store {
     next_job: Cell<u64>,
     history: RefCell<Vec<Page>>,
     page: RefCell<Page>,
-    /// Przyciski i paski widoczne na ekranie; odświeżane przy każdej zmianie stanu.
     pub watchers: RefCell<Vec<Watcher>>,
-}
-
-fn favorites_path() -> PathBuf {
-    glib::user_config_dir().join("lstore").join("favorites.json")
-}
-
-fn load_favorites() -> HashSet<String> {
-    std::fs::read_to_string(favorites_path())
-        .ok()
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        .and_then(|v| v.as_array().cloned())
-        .into_iter()
-        .flatten()
-        // Starsza wersja zapisywała całe obiekty, nowa same identyfikatory.
-        .filter_map(|v| v.as_str().or_else(|| v["id"].as_str()).map(str::to_string))
-        .collect()
 }
 
 impl Store {
@@ -183,19 +91,25 @@ impl Store {
         let window = gtk4::ApplicationWindow::builder()
             .application(app)
             .title("LStore")
-            .default_width(1180)
-            .default_height(760)
+            .default_width(1280)
+            .default_height(800)
             .css_classes(["lstore"])
             .build();
-        // Własna, niewidoczna belka: przyciski okna siedzą w menu bocznym.
         window.set_titlebar(Some(&gtk4::Box::builder().visible(false).build()));
 
+        // Pasek boczny (kierunek D: 232 px, ciemne szkło, promień 26 px)
+        let sidebar_shell = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .css_classes(["sidebar-shell"])
+            .build();
         let sidebar = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Vertical)
-            .spacing(10)
+            .spacing(4)
             .width_request(232)
+            .vexpand(true)
             .css_classes(["sidebar"])
             .build();
+
         let controls = gtk4::Box::builder().spacing(8).css_classes(["window-row"]).build();
         controls.append(&gtk4::WindowControls::new(gtk4::PackType::Start));
         controls.append(&gtk4::Box::builder().hexpand(true).build());
@@ -203,45 +117,74 @@ impl Store {
         let handle = gtk4::WindowHandle::new();
         handle.set_child(Some(&controls));
         sidebar.append(&handle);
-        let brand = gtk4::Box::builder().spacing(10).css_classes(["brand"]).build();
-        brand.append(&gtk4::Label::builder().label("◆").css_classes(["brand-mark"]).build());
-        brand.append(&gtk4::Label::builder().label("LStore").css_classes(["brand-name"]).build());
-        brand.append(&gtk4::Label::builder().label("+ lpm").css_classes(["brand-lpm"]).build());
+
+        let brand = gtk4::Label::builder()
+            .label("LStore")
+            .xalign(0.0)
+            .css_classes(["brand-name"])
+            .margin_top(4)
+            .margin_bottom(10)
+            .build();
         sidebar.append(&brand);
 
         let search_entry = gtk4::SearchEntry::builder()
-            .placeholder_text("Szukaj programów")
-            .search_delay(120)
+            .placeholder_text("Szukaj · Ctrl K")
+            .search_delay(140)
             .css_classes(["store-search"])
+            .margin_bottom(12)
             .build();
         sidebar.append(&search_entry);
 
-        let nav = IndicatorBox::new();
-        nav.set_radius(11.0);
         let updates_badge = gtk4::Label::builder()
             .css_classes(["badge"])
             .valign(gtk4::Align::Center)
             .visible(false)
             .build();
-        let nav_buttons: Vec<gtk4::Button> = NAV
-            .iter()
-            .enumerate()
-            .map(|(i, (icon, label, _))| {
-                let row = gtk4::Box::builder().spacing(12).build();
-                row.append(&gtk4::Image::from_icon_name(icon));
-                row.append(&gtk4::Label::builder().label(*label).xalign(0.0).hexpand(true).build());
-                if i == 6 {
-                    row.append(&updates_badge);
-                }
-                let button = gtk4::Button::builder().child(&row).css_classes(["nav"]).build();
-                nav.append(&button);
-                button
-            })
-            .collect();
-        sidebar.append(&nav);
+
+        let mut nav_buttons = Vec::new();
+        for (title, _) in NAV_PRIMARY {
+            let lbl = gtk4::Label::builder()
+                .label(title)
+                .xalign(0.0)
+                .hexpand(true)
+                .build();
+            let btn = gtk4::Button::builder()
+                .child(&lbl)
+                .css_classes(["nav"])
+                .build();
+            sidebar.append(&btn);
+            nav_buttons.push(btn);
+        }
+
+        let spacer_sep = gtk4::Box::builder().css_classes(["sidebar-sep"]).build();
+        sidebar.append(&spacer_sep);
+
+        for (idx, (title, _)) in NAV_SECONDARY.iter().enumerate() {
+            let row = gtk4::Box::builder().spacing(8).build();
+            row.append(
+                &gtk4::Label::builder()
+                    .label(*title)
+                    .xalign(0.0)
+                    .hexpand(true)
+                    .build(),
+            );
+            if idx == 1 {
+                row.append(&updates_badge);
+            }
+            let btn = gtk4::Button::builder()
+                .child(&row)
+                .css_classes(["nav"])
+                .build();
+            sidebar.append(&btn);
+            nav_buttons.push(btn);
+        }
+
         sidebar.append(&gtk4::Box::builder().vexpand(true).build());
 
-        let queue_label = gtk4::Label::builder().xalign(0.0).ellipsize(gtk4::pango::EllipsizeMode::End).build();
+        let queue_label = gtk4::Label::builder()
+            .xalign(0.0)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
+            .build();
         let queue_bar = gtk4::ProgressBar::new();
         let queue_card = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Vertical)
@@ -253,28 +196,39 @@ impl Store {
         queue_card.append(&queue_bar);
         sidebar.append(&queue_card);
 
+        sidebar_shell.append(&sidebar);
+
+        // Zero przejść w GtkStack/GtkRevealer (ARCHITECTURE.md: ruch to sprężyny).
         let content = gtk4::Stack::builder()
             .hexpand(true)
             .vexpand(true)
-            .transition_duration(220)
+            .transition_type(gtk4::StackTransitionType::None)
             .build();
 
-        let toast_label = gtk4::Label::builder().wrap(true).max_width_chars(60).build();
+        let toast_label = gtk4::Label::builder()
+            .wrap(true)
+            .max_width_chars(60)
+            .build();
         let toast_inner = gtk4::Box::builder().css_classes(["toast"]).build();
         toast_inner.append(&toast_label);
+        let toast_wrap = gtk4::Box::builder()
+            .css_classes(["toast-wrap"])
+            .build();
+        toast_wrap.append(&toast_inner);
         let toast_box = gtk4::Revealer::builder()
-            .transition_type(gtk4::RevealerTransitionType::SlideUp)
+            .transition_type(gtk4::RevealerTransitionType::None)
             .halign(gtk4::Align::Center)
             .valign(gtk4::Align::End)
             .can_target(false)
-            .child(&toast_inner)
+            .child(&toast_wrap)
             .build();
+
         let overlay = gtk4::Overlay::new();
         overlay.set_child(Some(&content));
         overlay.add_overlay(&toast_box);
 
         let root = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
-        root.append(&sidebar);
+        root.append(&sidebar_shell);
         root.append(&overlay);
         window.set_child(Some(&root));
 
@@ -286,10 +240,10 @@ impl Store {
             packages_installed: RefCell::default(),
             package_job: RefCell::default(),
             package_wait: Cell::new(0),
+            offline: Cell::new(false),
             window,
             app: app.clone(),
             content,
-            nav,
             nav_buttons,
             updates_badge,
             search_entry,
@@ -303,7 +257,7 @@ impl Store {
             loading: Cell::new(true),
             popular: RefCell::default(),
             installed: RefCell::default(),
-            favorites: RefCell::new(load_favorites()),
+            favorites: RefCell::new(state::load_favorites()),
             tasks: RefCell::default(),
             jobs: flatpak::start_worker(event_tx),
             next_job: Cell::new(1),
@@ -312,14 +266,19 @@ impl Store {
             watchers: RefCell::default(),
         });
         store.wire(event_rx);
-        store.render(gtk4::StackTransitionType::None);
+        store.render();
         store.load();
         store.refresh_packages();
         store
     }
 
     fn wire(self: &Rc<Self>, events: async_channel::Receiver<Event>) {
-        for (button, (.., page)) in self.nav_buttons.iter().zip(NAV) {
+        let all_pages: Vec<Page> = NAV_PRIMARY
+            .iter()
+            .chain(NAV_SECONDARY.iter())
+            .map(|(_, p)| p.clone())
+            .collect();
+        for (button, page) in self.nav_buttons.iter().zip(all_pages) {
             let this = self.clone();
             button.connect_clicked(move |_| this.open_root(page.clone()));
         }
@@ -330,11 +289,8 @@ impl Store {
             let current = this.page.borrow().clone();
             match (query.is_empty(), current) {
                 (false, Page::Search(_)) => this.replace(Page::Search(query)),
-                (false, Page::Packages(old)) if !old.is_empty() => this.replace(Page::Packages(query)),
-                (false, Page::Packages(_) | Page::Package(_)) => this.open(Page::Packages(query)),
                 (false, _) => this.open(Page::Search(query)),
                 (true, Page::Search(_)) => this.back(),
-                (true, Page::Packages(old)) if !old.is_empty() => this.back(),
                 _ => {}
             }
         });
@@ -373,7 +329,6 @@ impl Store {
         });
         self.window.add_controller(drop);
 
-        // Zamknięcie w trakcie instalacji chowa okno; program kończy się po pracy.
         let this = self.clone();
         self.window.connect_close_request(move |window| {
             if this.tasks.borrow().is_empty() && !this.package_busy() {
@@ -399,19 +354,20 @@ impl Store {
                 *this.catalog.borrow_mut() = Rc::new(catalog);
                 *this.installed.borrow_mut() = installed;
                 this.loading.set(false);
-                this.render(gtk4::StackTransitionType::Crossfade);
+                this.render();
                 this.refresh_online();
             },
         );
     }
 
-    /// Rzeczy z sieci dochodzą po pokazaniu katalogu z dysku.
     fn refresh_online(self: &Rc<Self>) {
         let this = self.clone();
         background(online::popular, move |ids| {
+            let is_offline = ids.is_empty();
+            this.offline.set(is_offline);
             *this.popular.borrow_mut() = ids.into_iter().enumerate().map(|(i, id)| (id, i)).collect();
             if *this.page.borrow() == Page::Home {
-                this.render(gtk4::StackTransitionType::Crossfade);
+                this.render();
             }
         });
         let this = self.clone();
@@ -431,7 +387,6 @@ impl Store {
         background(
             move || flatpak::installed(check_updates),
             move |mut installed| {
-                // Bez sprawdzania (brak sieci) zostają wcześniejsze wyniki.
                 if !check_updates {
                     for (id, old) in this.installed.borrow().iter() {
                         if let Some(new) = installed.get_mut(id) {
@@ -442,7 +397,7 @@ impl Store {
                 *this.installed.borrow_mut() = installed;
                 this.changed();
                 if matches!(*this.page.borrow(), Page::Installed | Page::Updates) {
-                    this.render(gtk4::StackTransitionType::None);
+                    this.render();
                 }
             },
         );
@@ -455,6 +410,45 @@ impl Store {
 
     pub fn present(&self) {
         self.window.present();
+        // Nie podkreślaj pola szukania przy starcie; fokus łapie Ctrl+K albo Tab.
+        if !matches!(*self.page.borrow(), Page::Search(_)) {
+            gtk4::prelude::GtkWindowExt::set_focus(&self.window, gtk4::Widget::NONE);
+        }
+    }
+
+    pub fn open_initial_page(self: &Rc<Self>, spec: &str) {
+        let page = match spec {
+            "home" | "odkrywaj" => Page::Home,
+            "categories" | "kategorie" => Page::Categories,
+            "installed" | "zainstalowane" => Page::Installed,
+            "updates" | "aktualizacje" => Page::Updates,
+            "favorites" | "ulubione" => Page::Favorites,
+            "files" | "pliki" => Page::Files,
+            s if s.starts_with("group:") => {
+                let g = match &s[6..] {
+                    "creative" => "creative",
+                    "work" => "work",
+                    "games" => "games",
+                    _ => "tools",
+                };
+                Page::Group(g)
+            }
+            s if s.starts_with("details:") => Page::Details(s[8..].to_string()),
+            s if s.starts_with("search:") => {
+                self.search(&s[7..]);
+                return;
+            }
+            _ => Page::Home,
+        };
+        self.open_root(page);
+    }
+
+    pub fn back_label(&self) -> String {
+        self.history
+            .borrow()
+            .last()
+            .map_or("Odkrywaj", Page::back_label)
+            .to_string()
     }
 
     // --- Nawigacja ---------------------------------------------------------
@@ -465,34 +459,31 @@ impl Store {
         }
         let previous = self.page.replace(page);
         self.history.borrow_mut().push(previous);
-        self.render(gtk4::StackTransitionType::SlideLeft);
+        self.render();
     }
 
-    fn open_root(self: &Rc<Self>, page: Page) {
+    pub fn open_root(self: &Rc<Self>, page: Page) {
         self.history.borrow_mut().clear();
         *self.page.borrow_mut() = page;
         if !self.search_entry.text().is_empty() {
             self.search_entry.set_text("");
         }
-        self.render(gtk4::StackTransitionType::Crossfade);
+        self.render();
     }
 
-    /// Zmiana strony bez wpisu w historii (kolejne litery wyszukiwania).
     fn replace(self: &Rc<Self>, page: Page) {
         *self.page.borrow_mut() = page;
-        self.render(gtk4::StackTransitionType::None);
+        self.render();
     }
 
     pub fn back(self: &Rc<Self>) {
-        let previous = self.history.borrow_mut().pop();
-        if let Some(page) = previous {
+        if let Some(page) = self.history.borrow_mut().pop() {
             *self.page.borrow_mut() = page;
-            let keeps_query = matches!(&*self.page.borrow(), Page::Search(_))
-                || matches!(&*self.page.borrow(), Page::Packages(q) if !q.is_empty());
+            let keeps_query = matches!(&*self.page.borrow(), Page::Search(_));
             if !keeps_query && !self.search_entry.text().is_empty() {
                 self.search_entry.set_text("");
             }
-            self.render(gtk4::StackTransitionType::SlideRight);
+            self.render();
         }
     }
 
@@ -501,23 +492,18 @@ impl Store {
         self.search_entry.grab_focus();
     }
 
-    pub fn render(self: &Rc<Self>, transition: gtk4::StackTransitionType) {
+    pub fn render(self: &Rc<Self>) {
         let page = self.page.borrow().clone();
         self.watchers.borrow_mut().clear();
         let widget = pages::build(self, &page);
         let old = self.content.visible_child();
         self.content.add_child(&widget);
-        self.content.set_transition_type(transition);
         self.content.set_visible_child(&widget);
         if let Some(old) = old {
-            let content = self.content.clone();
-            // Stara strona znika dopiero po przejściu.
-            glib::timeout_add_local_once(std::time::Duration::from_millis(260), move || {
-                if old.parent().is_some() && content.visible_child().as_ref() != Some(&old) {
-                    content.remove(&old);
-                }
-            });
+            self.content.remove(&old);
         }
+        calcite::motion::fade_in(&widget);
+
         let selected = page.nav();
         for (i, button) in self.nav_buttons.iter().enumerate() {
             if selected == Some(i) {
@@ -526,11 +512,10 @@ impl Store {
                 button.remove_css_class("current");
             }
         }
-        self.nav.select(selected.map(|i| self.nav_buttons[i].upcast_ref()));
         self.changed();
     }
 
-    // --- Pakiety z lpm -------------------------------------------------------
+    // --- Pakiety z lpm -----------------------------------------------------
 
     fn bump(&self) {
         self.lpm_revision.set(self.lpm_revision.get() + 1);
@@ -545,7 +530,6 @@ impl Store {
         });
     }
 
-    /// Pyta `lpm` dopiero, gdy ktoś przestanie pisać.
     pub fn find_packages(&self, query: &str) {
         let wait = self.package_wait.get() + 1;
         self.package_wait.set(wait);
@@ -554,7 +538,7 @@ impl Store {
         }
         let Some(this) = self.this.upgrade() else { return };
         let query = query.to_string();
-        glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
+        glib::timeout_add_local_once(std::time::Duration::from_millis(350), move || {
             if this.package_wait.get() != wait {
                 return;
             }
@@ -586,7 +570,6 @@ impl Store {
         self.package_job.borrow().as_ref().is_some_and(|j| j.running)
     }
 
-    /// Najpierw pokazuje polecenie i pyta.
     pub fn change_package(self: &Rc<Self>, remove: bool, source: &str, id: &str, name: &str) {
         if self.package_busy() {
             self.toast("Poczekaj, aż skończy się poprzednia instalacja");
@@ -625,11 +608,11 @@ impl Store {
         }
         let verb = if remove { "Usuwanie" } else { "Instalacja" };
         let title = format!("{verb}: {name} ({source})");
-        let key = name.clone();
-        self.start_job(key, title, move |lines, cancel| lpm::change(remove, &source, &id, &name, lines, cancel));
+        self.start_job(name.clone(), title, move |lines, cancel| {
+            lpm::change(remove, &source, &id, &name, lines, cancel)
+        });
     }
 
-    /// Jedna praca `lpm` albo Amethysta naraz, z dziennikiem i możliwością przerwania.
     fn start_job(
         self: &Rc<Self>,
         key: String,
@@ -677,12 +660,11 @@ impl Store {
                     job.title = message.clone();
                 }
                 this.toast(&message);
-                // stan „zainstalowany” w wynikach jest już nieaktualny
                 this.package_results.borrow_mut().clear();
                 this.refresh_packages();
                 let page = this.page.borrow().clone();
-                if matches!(page, Page::Search(_) | Page::Packages(_) | Page::Installed) {
-                    this.render(gtk4::StackTransitionType::None);
+                if matches!(page, Page::Search(_) | Page::Installed) {
+                    this.render();
                 }
                 if this.tasks.borrow().is_empty() && !this.window.is_visible() {
                     this.app.quit();
@@ -691,10 +673,10 @@ impl Store {
         );
     }
 
-    // --- Amethyst ------------------------------------------------------------
+    // --- Pliki i AUR -------------------------------------------------------
 
-    fn install_file(self: &Rc<Self>, path: PathBuf, name: String, kind: amethyst::Kind) {
-        if let Some(why) = amethyst::missing(kind) {
+    fn install_file(self: &Rc<Self>, path: PathBuf, name: String, kind: external::Kind) {
+        if let Some(why) = external::missing(kind) {
             self.toast(&format!("Nie mogę zainstalować {name}: {why}"));
             return;
         }
@@ -711,7 +693,7 @@ impl Store {
                 let (path, title) = (path.clone(), format!("Instalacja: {name}"));
                 this.open_root(Page::Files);
                 this.start_job(files::JOB.into(), title, move |lines, cancel| {
-                    amethyst::install_file(&path, lines, cancel)
+                    external::install_file(&path, lines, cancel)
                 });
             },
         );
@@ -726,35 +708,35 @@ impl Store {
             move || {
                 let id = id.clone();
                 this.start_job(name.clone(), format!("Instalacja: {name} (AUR)"), move |lines, cancel| {
-                    amethyst::install_aur(&id, lines, cancel)
+                    external::install_aur(&id, lines, cancel)
                 });
             },
         );
     }
 
-    pub fn remove_file_app(self: &Rc<Self>, record: &amethyst::Record) {
+    pub fn remove_file_app(self: &Rc<Self>, record: &external::Record) {
         let (this, record) = (self.clone(), record.clone());
         self.confirm(
             &format!("Odinstalować {}?", record.name),
-            "Amethyst usunie program i jego wpis w menu.",
+            "Program i jego wpis w menu znikną.",
             "Odinstaluj",
             move || {
                 let id = record.id.clone();
                 this.start_job(files::JOB.into(), format!("Usuwanie: {}", record.name), move |lines, cancel| {
-                    amethyst::remove(&id, lines, cancel)
+                    external::remove(&id, lines, cancel)
                 });
             },
         );
     }
 
-    pub fn setup_amethyst(self: &Rc<Self>, kind: &'static str) {
+    pub fn setup_external(self: &Rc<Self>, kind: &'static str) {
         self.start_job(files::JOB.into(), format!("Przygotowanie: {kind}"), move |lines, cancel| {
-            amethyst::setup(kind, lines, cancel)
+            external::setup(kind, lines, cancel)
         });
     }
 
-    pub fn update_amethyst(self: &Rc<Self>) {
-        self.start_job(files::JOB.into(), "Aktualizacja programów Amethysta".into(), amethyst::update);
+    pub fn update_external(self: &Rc<Self>) {
+        self.start_job(files::JOB.into(), "Aktualizacja programów z plików".into(), external::update);
     }
 
     pub fn cancel_package(&self) {
@@ -770,12 +752,11 @@ impl Store {
         }
     }
 
-    // --- Stan ----------------------------------------------------------------
+    // --- Akcje Flatpak -----------------------------------------------------
 
     pub fn button_state(&self, id: &str) -> ButtonState {
         let tasks = self.tasks.borrow();
         if let Some(i) = tasks.iter().position(|(_, t)| t.ids.iter().any(|x| x == id)) {
-            // Tylko pierwsze zadanie w kolejce ma postęp; pozostałe czekają.
             return ButtonState::Busy((i == 0).then(|| (tasks[i].1.fraction * 100.0) as u32));
         }
         match self.installed.borrow().get(id) {
@@ -849,7 +830,7 @@ impl Store {
 
     pub fn open_file(self: &Rc<Self>, path: PathBuf) {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        if let Some(kind) = amethyst::Kind::from_path(&name) {
+        if let Some(kind) = external::Kind::from_path(&name) {
             self.install_file(path, name, kind);
             return;
         }
@@ -904,25 +885,17 @@ impl Store {
     }
 
     pub fn toggle_favorite(&self, id: &str) -> bool {
-        let mut list: Vec<String>;
         let now = {
             let mut fav = self.favorites.borrow_mut();
             let now = fav.insert(id.to_string());
             if !now {
                 fav.remove(id);
             }
-            list = fav.iter().cloned().collect();
+            if state::save_favorites(&fav).is_err() {
+                self.toast("Nie udało się zapisać ulubionych");
+            }
             now
         };
-        list.sort();
-        let path = favorites_path();
-        let saved = path
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::write(&path, serde_json::to_string(&list).unwrap_or_default()));
-        if saved.is_err() {
-            self.toast("Nie udało się zapisać ulubionych");
-        }
         now
     }
 
@@ -952,7 +925,6 @@ impl Store {
                     Err(e) => self.toast(&format!("{} — błąd: {e}", task.title)),
                     Ok(()) => {
                         self.toast(&format!("{} — gotowe", task.title));
-                        // Zaktualizowane przestają czekać od razu, nie po sprawdzeniu w sieci.
                         for id in &task.ids {
                             if let Some(app) = self.installed.borrow_mut().get_mut(id) {
                                 app.has_update = false;
@@ -969,7 +941,6 @@ impl Store {
         }
     }
 
-    /// Odświeża wszystko, co zależy od stanu instalacji.
     pub fn changed(&self) {
         let updates = self.installed.borrow().values().filter(|i| i.has_update).count();
         self.updates_badge.set_visible(updates > 0);
@@ -984,7 +955,6 @@ impl Store {
                 self.queue_bar.set_fraction(first.fraction);
             }
         }
-        // Widżety zniszczonych stron zgłaszają `false` i wypadają z listy.
         let mut watchers = std::mem::take(&mut *self.watchers.borrow_mut());
         watchers.retain(|w| w(self));
         self.watchers.borrow_mut().append(&mut watchers);

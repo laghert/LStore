@@ -1,4 +1,5 @@
-//! Pliki z innych światów (.deb, .rpm, pakiety Archa, AppImage, .exe/.msi) i AUR przez Amethyst.
+//! Pliki z innych światów (.deb, .rpm, pakiety Archa, AppImage, .exe/.msi) i AUR. Instaluje je `lpm`,
+//! który prowadzi też jedyny rejestr takich programów.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -21,7 +22,7 @@ pub enum Kind {
 pub const KINDS: [Kind; 6] = [Kind::AppImage, Kind::Deb, Kind::Rpm, Kind::Arch, Kind::Windows, Kind::Aur];
 
 impl Kind {
-    /// Te same rozszerzenia co w Amethyście; `.flatpakref` sklep obsługuje sam.
+    /// Te same rozszerzenia co w `lpm`; `.flatpakref` sklep obsługuje sam.
     pub fn from_path(path: &str) -> Option<Kind> {
         let lower = path.to_lowercase();
         if lower.ends_with(".pkg.tar.zst") || lower.ends_with(".pkg.tar.xz") {
@@ -57,7 +58,7 @@ impl Kind {
         }
     }
 
-    /// Argument `amethyst setup`; AppImage nie wymaga przygotowania.
+    /// Argument `lpm setup`; AppImage nie wymaga przygotowania.
     pub fn setup_name(self) -> Option<&'static str> {
         match self {
             Kind::Deb => Some("deb"),
@@ -69,26 +70,27 @@ impl Kind {
     }
 }
 
-/// Czy program jest w `PATH` albo w `~/.local/bin`.
-fn find(program: &str) -> Option<PathBuf> {
+/// Czy program jest w `PATH` albo w katalogu domowym.
+fn found(program: &str) -> bool {
     let mut dirs: Vec<PathBuf> =
         std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
     if let Some(home) = std::env::var_os("HOME") {
         dirs.push(Path::new(&home).join(".local/bin"));
+        dirs.push(Path::new(&home).join(".cargo/bin"));
     }
-    dirs.into_iter().map(|d| d.join(program)).find(|p| p.is_file())
+    dirs.into_iter().any(|d| d.join(program).is_file())
 }
 
-/// Czego brakuje, żeby Amethyst obsłużył ten rodzaj.
+/// Czego brakuje, żeby `lpm` obsłużył ten rodzaj.
 pub fn missing(kind: Kind) -> Option<&'static str> {
-    if find("amethyst").is_none() {
-        return Some("nie ma programu amethyst");
+    if !found("lpm") {
+        return Some("nie ma programu lpm");
     }
     match kind {
-        Kind::Deb | Kind::Rpm | Kind::Arch | Kind::Aur if find("distrobox").is_none() || find("podman").is_none() => {
+        Kind::Deb | Kind::Rpm | Kind::Arch | Kind::Aur if !found("distrobox") || !found("podman") => {
             Some("potrzebny distrobox i podman")
         }
-        Kind::Windows if find("flatpak").is_none() => Some("potrzebny Flatpak"),
+        Kind::Windows if !found("flatpak") => Some("potrzebny Flatpak"),
         _ => None,
     }
 }
@@ -101,34 +103,37 @@ pub struct Record {
     pub desktop: Option<String>,
 }
 
-fn parse_registry(json: &str) -> Vec<Record> {
-    let value: Value = serde_json::from_str(json).unwrap_or_default();
-    value["apps"]
+/// Programy z plików i AUR z wyjścia `lpm list --json`. Pakiety systemowe i Flatpaki sklep
+/// pokazuje osobno.
+fn parse_list(value: &Value) -> Vec<Record> {
+    value["packages"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|a| {
+        .filter_map(|p| {
+            let kind = p["kind"].as_str()?;
+            if !matches!(kind, "deb" | "rpm" | "arch" | "aur" | "appimage" | "windows") {
+                return None;
+            }
             Some(Record {
-                id: a["id"].as_str()?.to_string(),
-                name: a["name"].as_str()?.to_string(),
-                kind: a["kind"].as_str().unwrap_or("").to_string(),
-                desktop: a["desktop_files"][0].as_str().map(str::to_string),
+                id: p["registry_id"].as_str()?.to_string(),
+                name: p["name"].as_str()?.to_string(),
+                kind: kind.to_string(),
+                desktop: p["desktop"].as_str().map(str::to_string),
             })
         })
-        .filter(|r| !r.id.starts_with('-'))
+        .filter(|r| !r.id.is_empty() && !r.id.starts_with('-'))
         .collect()
 }
 
-/// Rejestr Amethysta; pusty, gdy nic jeszcze nie instalował.
 pub fn installed() -> Vec<Record> {
-    let path = gtk4::glib::user_data_dir().join("amethyst").join("apps.json");
-    std::fs::read_to_string(path).map(|s| parse_registry(&s)).unwrap_or_default()
+    lpm::json(&["list", "--json"]).map(|v| parse_list(&v)).unwrap_or_default()
 }
 
 fn run(args: &[&str], lines: async_channel::Sender<String>, cancel: &Cancel) -> Result<(), String> {
-    let program = find("amethyst").ok_or("Nie ma programu amethyst")?;
-    let mut command = Command::new(program);
-    command.args(args);
+    let mut command = Command::new(lpm::program());
+    // zgodę dał już sklep, a o hasło pyta okienko systemowe
+    command.args(args).arg("--gui");
     lpm::stream(command, lines, cancel)
 }
 
@@ -149,30 +154,20 @@ pub fn remove(id: &str, lines: async_channel::Sender<String>, cancel: &Cancel) -
 }
 
 pub fn update(lines: async_channel::Sender<String>, cancel: &Cancel) -> Result<(), String> {
-    run(&["update"], lines, cancel)
+    run(&["update", "--containers"], lines, cancel)
 }
 
 pub fn setup(kind: &str, lines: async_channel::Sender<String>, cancel: &Cancel) -> Result<(), String> {
     run(&["setup", kind], lines, cancel)
 }
 
-/// Wpis w menu programu. AppImage ma go wprost; eksport z kontenera dostaje przedrostek
-/// z nazwą kontenera w katalogu programów użytkownika.
+/// `lpm` podaje nazwę wpisu w menu; szukamy go tam, gdzie leżą programy użytkownika.
 fn menu_file(desktop: &str, applications: &Path) -> Option<PathBuf> {
-    let direct = PathBuf::from(desktop);
-    if direct.starts_with(applications) && direct.is_file() {
-        return Some(direct);
+    if desktop.contains('/') {
+        return None;
     }
-    let name = direct.file_name()?.to_str()?.to_string();
-    std::fs::read_dir(applications)
-        .ok()?
-        .flatten()
-        .map(|e| e.path())
-        .find(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("amethyst-") && n.ends_with(&format!("-{name}")))
-        })
+    let file = applications.join(desktop);
+    file.is_file().then_some(file)
 }
 
 pub fn launch(record: &Record) -> Result<(), String> {
@@ -206,23 +201,25 @@ mod tests {
     }
 
     #[test]
-    fn finds_exported_menu_entries() {
+    fn finds_menu_entries() {
         let dir = std::env::temp_dir().join(format!("lstore-menu-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("amethyst-deb-x.desktop"), "").unwrap();
-        let found = menu_file("/usr/share/applications/x.desktop", &dir).unwrap();
-        assert!(found.ends_with("amethyst-deb-x.desktop"));
-        assert!(menu_file("/usr/share/applications/y.desktop", &dir).is_none());
+        assert!(menu_file("amethyst-deb-x.desktop", &dir).is_some());
+        assert!(menu_file("y.desktop", &dir).is_none());
+        assert!(menu_file("../amethyst-deb-x.desktop", &dir).is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
-    fn reads_the_registry() {
-        let list = parse_registry(
-            r#"{"apps":[{"id":"deb-x","name":"X","kind":"deb","package":"x","desktop_files":["/a.desktop"],"bins":[]},{"name":"bez id"}]}"#,
-        );
+    fn reads_file_programs_from_lpm() {
+        let value = serde_json::json!({"packages": [
+            {"registry_id": "deb-x", "name": "X", "kind": "deb", "desktop": "amethyst-deb-x.desktop"},
+            {"registry_id": "system-y", "name": "y", "kind": "system"},
+            {"name": "bez id", "kind": "deb"},
+        ]});
+        let list = parse_list(&value);
         assert_eq!(list.len(), 1);
-        assert_eq!(list[0].desktop.as_deref(), Some("/a.desktop"));
-        assert!(parse_registry("zepsute").is_empty());
+        assert_eq!(list[0].desktop.as_deref(), Some("amethyst-deb-x.desktop"));
     }
 }

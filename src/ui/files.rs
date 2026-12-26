@@ -1,4 +1,4 @@
-//! Dział „Pliki”: instalacja z pliku przez Amethyst i lista tego, co zainstalował.
+//! Dział „Pliki”: instalacja z pliku i lista tego, co zainstalował.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -9,10 +9,10 @@ use gtk4::{gio, glib};
 use super::packages::{badge, job_panel, monogram};
 use super::widgets::{label, line, paragraph};
 use super::Store;
-use crate::amethyst::{self, KINDS};
+use crate::external::{self, KINDS};
 
-/// Klucz dziennika prac Amethysta.
-pub const JOB: &str = "amethyst";
+/// Klucz dziennika prac na programach z plików.
+pub const JOB: &str = "files";
 
 fn choose(store: &Rc<Store>) {
     let filter = gtk4::FileFilter::new();
@@ -34,7 +34,7 @@ fn choose(store: &Rc<Store>) {
     });
 }
 
-fn kind_row(store: &Rc<Store>, kind: amethyst::Kind) -> gtk4::Widget {
+fn kind_row(store: &Rc<Store>, kind: external::Kind) -> gtk4::Widget {
     let text = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(3)
@@ -42,7 +42,7 @@ fn kind_row(store: &Rc<Store>, kind: amethyst::Kind) -> gtk4::Widget {
         .valign(gtk4::Align::Center)
         .build();
     text.append(&line(kind.title(), "name"));
-    let missing = amethyst::missing(kind);
+    let missing = external::missing(kind);
     let detail = missing.map_or_else(|| kind.how().to_string(), |why| format!("{} · {why}", kind.how()));
     text.append(&line(&detail, if missing.is_some() { "warning" } else { "dim" }));
     let row = gtk4::Box::builder().spacing(12).css_classes(["list-row", "package-installed"]).build();
@@ -55,13 +55,13 @@ fn kind_row(store: &Rc<Store>, kind: amethyst::Kind) -> gtk4::Widget {
             .css_classes(["chip"])
             .build();
         let this = store.clone();
-        prepare.connect_clicked(move |_| this.setup_amethyst(name));
+        prepare.connect_clicked(move |_| this.setup_external(name));
         row.append(&prepare);
     }
     row.upcast()
 }
 
-fn record_row(store: &Rc<Store>, record: &amethyst::Record) -> gtk4::Widget {
+fn record_row(store: &Rc<Store>, record: &external::Record) -> gtk4::Widget {
     let row = gtk4::Box::builder().spacing(14).css_classes(["list-row", "package-installed"]).build();
     row.append(&monogram(&record.name, "small"));
     row.append(&line(&record.name, "name"));
@@ -78,7 +78,7 @@ fn record_row(store: &Rc<Store>, record: &amethyst::Record) -> gtk4::Widget {
     let open = gtk4::Button::builder().label("Otwórz").valign(gtk4::Align::Center).css_classes(["pill"]).build();
     let (this, owned) = (store.clone(), record.clone());
     open.connect_clicked(move |_| {
-        if let Err(e) = amethyst::launch(&owned) {
+        if let Err(e) = external::launch(&owned) {
             this.toast(&e);
         }
     });
@@ -86,7 +86,8 @@ fn record_row(store: &Rc<Store>, record: &amethyst::Record) -> gtk4::Widget {
     row.upcast()
 }
 
-/// Lista programów z plików, odświeżana po każdej pracy Amethysta.
+/// Lista programów z plików, odświeżana po każdej pracy.
+#[allow(dead_code)]
 pub fn installed_section(store: &Rc<Store>) -> gtk4::Box {
     let out = gtk4::Box::builder().orientation(gtk4::Orientation::Vertical).spacing(10).build();
     let shown: Rc<Cell<Option<u64>>> = Rc::default();
@@ -101,7 +102,7 @@ pub fn installed_section(store: &Rc<Store>) -> gtk4::Box {
             out.remove(&child);
         }
         let Some(store) = s.this.upgrade() else { return false };
-        let records = amethyst::installed();
+        let records = external::installed();
         if !records.is_empty() {
             out.append(&label("Zainstalowane z plików", "heading"));
             for record in &records {
@@ -146,7 +147,7 @@ pub fn page(store: &Rc<Store>) -> gtk4::Widget {
     page.append(&job_panel(store, JOB));
     page.append(&installed_section(store));
 
-    page.append(&label("Co potrafi Amethyst", "heading"));
+    page.append(&label("Jakie pliki zainstaluję", "heading"));
     for kind in KINDS {
         page.append(&kind_row(store, kind));
     }
@@ -163,7 +164,7 @@ pub fn page(store: &Rc<Store>) -> gtk4::Widget {
         .css_classes(["pill"])
         .build();
     let this = store.clone();
-    update.connect_clicked(move |_| this.update_amethyst());
+    update.connect_clicked(move |_| this.update_external());
     page.append(&update);
 
     gtk4::ScrolledWindow::builder()

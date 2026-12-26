@@ -69,7 +69,7 @@ pub struct Plan {
 }
 
 /// `lpm` z `PATH`, a gdy sesja go tam nie ma, ze zwykłych miejsc w katalogu domowym.
-fn program() -> std::path::PathBuf {
+pub(crate) fn program() -> std::path::PathBuf {
     let in_path = std::env::var_os("PATH")
         .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("lpm").is_file()));
     if !in_path {
@@ -85,7 +85,7 @@ fn program() -> std::path::PathBuf {
     "lpm".into()
 }
 
-fn json(args: &[&str]) -> Result<Value, String> {
+pub(crate) fn json(args: &[&str]) -> Result<Value, String> {
     let out = Command::new(program())
         .args(args)
         .stdin(Stdio::null())
@@ -144,7 +144,7 @@ pub fn search(query: &str) -> Result<Results, String> {
     json(&["search", "--json", "--no-flatpak", query]).map(|v| parse_results(&v))
 }
 
-/// Flatpaki pokazuje już lista sklepu.
+/// Flatpaki pokazuje już lista sklepu, a programy z plików i AUR moduł `external`.
 pub fn installed() -> Vec<Entry> {
     json(&["list", "--json"])
         .map(|v| {
@@ -152,6 +152,7 @@ pub fn installed() -> Vec<Entry> {
                 .as_array()
                 .into_iter()
                 .flatten()
+                .filter(|e| !matches!(e["kind"].as_str(), Some("deb" | "rpm" | "arch" | "aur" | "appimage" | "windows")))
                 .map(|e| Entry { name: text(e, "name"), source: text(e, "source"), id: text(e, "id") })
                 .filter(|e| e.source != "flatpak" && !e.id.starts_with('-'))
                 .collect()
