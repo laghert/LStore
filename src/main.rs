@@ -1,8 +1,9 @@
-//! LStore: sklep z aplikacjami Flatpak dla CrystalDE (GTK4 + Calcite).
+//! LStore: sklep CrystalDE. Flatpaki przez libflatpak, reszta przez lpm (GTK4 + Calcite).
 
 mod catalog;
 mod flatpak;
 mod island;
+mod lpm;
 mod online;
 mod ui;
 

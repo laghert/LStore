@@ -1,12 +1,13 @@
 //! Okno, nawigacja i stan: co jest zainstalowane i co właśnie się dzieje.
 
+mod packages;
 mod pages;
 mod widgets;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::mpsc::Sender;
 
 use calcite::indicator::IndicatorBox;
@@ -15,7 +16,7 @@ use gtk4::{gdk, gio, glib};
 
 use crate::catalog::Catalog;
 use crate::flatpak::{self, Action, Event, Installed, Job};
-use crate::{island, online};
+use crate::{island, lpm, online};
 
 pub fn setup_style() {
     if let Some(settings) = gtk4::Settings::default() {
@@ -51,6 +52,11 @@ pub enum Page {
     Categories,
     Category(&'static str, &'static str),
     Search(String),
+    /// Wszystkie flatpaki pasujące do zapytania.
+    All(String),
+    /// Pakiety z `lpm`; puste zapytanie to strona startowa działu.
+    Packages(String),
+    Package(String),
     Favorites,
     Installed,
     Updates,
@@ -63,17 +69,19 @@ impl Page {
         match self {
             Page::Home => Some(0),
             Page::Categories | Page::Category(..) => Some(1),
-            Page::Favorites => Some(2),
-            Page::Installed => Some(3),
-            Page::Updates => Some(4),
-            Page::Search(_) | Page::Details(_) => None,
+            Page::Packages(_) | Page::Package(_) => Some(2),
+            Page::Favorites => Some(3),
+            Page::Installed => Some(4),
+            Page::Updates => Some(5),
+            Page::Search(_) | Page::All(_) | Page::Details(_) => None,
         }
     }
 }
 
-const NAV: [(&str, &str, Page); 5] = [
+const NAV: [(&str, &str, Page); 6] = [
     ("user-home-symbolic", "Odkrywaj", Page::Home),
     ("view-app-grid-symbolic", "Kategorie", Page::Categories),
+    ("package-x-generic-symbolic", "Pakiety", Page::Packages(String::new())),
     ("starred-symbolic", "Ulubione", Page::Favorites),
     ("folder-download-symbolic", "Zainstalowane", Page::Installed),
     ("software-update-available-symbolic", "Aktualizacje", Page::Updates),
@@ -86,6 +94,16 @@ pub struct Task {
     pub fraction: f64,
     pub status: String,
     cancel: libflatpak::gio::Cancellable,
+}
+
+/// Instalowanie albo usuwanie przez `lpm`; jedno naraz.
+pub struct PackageJob {
+    /// Nazwa pakietu.
+    pub key: String,
+    pub title: String,
+    pub lines: Vec<String>,
+    pub running: bool,
+    cancel: lpm::Cancel,
 }
 
 /// Co pokazuje przycisk przy aplikacji.
@@ -101,6 +119,15 @@ pub enum ButtonState {
 pub type Watcher = Box<dyn Fn(&Store) -> bool>;
 
 pub struct Store {
+    /// Dla widżetów, które budują się od nowa przy zmianie stanu.
+    pub this: Weak<Store>,
+    /// Rośnie, gdy `lpm` przyniesie coś nowego.
+    pub lpm_revision: Cell<u64>,
+    /// `None`: zapytanie jest w drodze.
+    package_results: RefCell<HashMap<String, Option<Result<lpm::Results, String>>>>,
+    pub packages_installed: RefCell<Vec<lpm::Entry>>,
+    pub package_job: RefCell<Option<PackageJob>>,
+    package_wait: Cell<u64>,
     pub window: gtk4::ApplicationWindow,
     app: gtk4::Application,
     content: gtk4::Stack,
@@ -171,9 +198,14 @@ impl Store {
         let handle = gtk4::WindowHandle::new();
         handle.set_child(Some(&controls));
         sidebar.append(&handle);
+        let brand = gtk4::Box::builder().spacing(10).css_classes(["brand"]).build();
+        brand.append(&gtk4::Label::builder().label("◆").css_classes(["brand-mark"]).build());
+        brand.append(&gtk4::Label::builder().label("LStore").css_classes(["brand-name"]).build());
+        brand.append(&gtk4::Label::builder().label("+ lpm").css_classes(["brand-lpm"]).build());
+        sidebar.append(&brand);
 
         let search_entry = gtk4::SearchEntry::builder()
-            .placeholder_text("Szukaj aplikacji")
+            .placeholder_text("Szukaj programów")
             .search_delay(120)
             .css_classes(["store-search"])
             .build();
@@ -193,7 +225,7 @@ impl Store {
                 let row = gtk4::Box::builder().spacing(12).build();
                 row.append(&gtk4::Image::from_icon_name(icon));
                 row.append(&gtk4::Label::builder().label(*label).xalign(0.0).hexpand(true).build());
-                if i == 4 {
+                if i == 5 {
                     row.append(&updates_badge);
                 }
                 let button = gtk4::Button::builder().child(&row).css_classes(["nav"]).build();
@@ -242,7 +274,13 @@ impl Store {
         window.set_child(Some(&root));
 
         let (event_tx, event_rx) = async_channel::unbounded();
-        let store = Rc::new(Store {
+        let store = Rc::new_cyclic(|this| Store {
+            this: this.clone(),
+            lpm_revision: Cell::new(0),
+            package_results: RefCell::default(),
+            packages_installed: RefCell::default(),
+            package_job: RefCell::default(),
+            package_wait: Cell::new(0),
             window,
             app: app.clone(),
             content,
@@ -271,6 +309,7 @@ impl Store {
         store.wire(event_rx);
         store.render(gtk4::StackTransitionType::None);
         store.load();
+        store.refresh_packages();
         store
     }
 
@@ -286,8 +325,11 @@ impl Store {
             let current = this.page.borrow().clone();
             match (query.is_empty(), current) {
                 (false, Page::Search(_)) => this.replace(Page::Search(query)),
+                (false, Page::Packages(old)) if !old.is_empty() => this.replace(Page::Packages(query)),
+                (false, Page::Packages(_) | Page::Package(_)) => this.open(Page::Packages(query)),
                 (false, _) => this.open(Page::Search(query)),
                 (true, Page::Search(_)) => this.back(),
+                (true, Page::Packages(old)) if !old.is_empty() => this.back(),
                 _ => {}
             }
         });
@@ -329,7 +371,7 @@ impl Store {
         // Zamknięcie w trakcie instalacji chowa okno; program kończy się po pracy.
         let this = self.clone();
         self.window.connect_close_request(move |window| {
-            if this.tasks.borrow().is_empty() {
+            if this.tasks.borrow().is_empty() && !this.package_busy() {
                 return glib::Propagation::Proceed;
             }
             window.set_visible(false);
@@ -440,7 +482,9 @@ impl Store {
         let previous = self.history.borrow_mut().pop();
         if let Some(page) = previous {
             *self.page.borrow_mut() = page;
-            if !matches!(*self.page.borrow(), Page::Search(_)) && !self.search_entry.text().is_empty() {
+            let keeps_query = matches!(&*self.page.borrow(), Page::Search(_))
+                || matches!(&*self.page.borrow(), Page::Packages(q) if !q.is_empty());
+            if !keeps_query && !self.search_entry.text().is_empty() {
                 self.search_entry.set_text("");
             }
             self.render(gtk4::StackTransitionType::SlideRight);
@@ -479,6 +523,164 @@ impl Store {
         }
         self.nav.select(selected.map(|i| self.nav_buttons[i].upcast_ref()));
         self.changed();
+    }
+
+    // --- Pakiety z lpm -------------------------------------------------------
+
+    fn bump(&self) {
+        self.lpm_revision.set(self.lpm_revision.get() + 1);
+        self.changed();
+    }
+
+    pub fn refresh_packages(self: &Rc<Self>) {
+        let this = self.clone();
+        background(lpm::installed, move |entries| {
+            *this.packages_installed.borrow_mut() = entries;
+            this.bump();
+        });
+    }
+
+    /// Pyta `lpm` dopiero, gdy ktoś przestanie pisać.
+    pub fn find_packages(&self, query: &str) {
+        let wait = self.package_wait.get() + 1;
+        self.package_wait.set(wait);
+        if self.package_results.borrow().contains_key(query) {
+            return;
+        }
+        let Some(this) = self.this.upgrade() else { return };
+        let query = query.to_string();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
+            if this.package_wait.get() != wait {
+                return;
+            }
+            this.package_results.borrow_mut().insert(query.clone(), None);
+            let (store, asked) = (this.clone(), query.clone());
+            background(
+                move || lpm::search(&query),
+                move |result| {
+                    store.package_results.borrow_mut().insert(asked, Some(result));
+                    store.bump();
+                },
+            );
+        });
+    }
+
+    pub fn packages_for(&self, query: &str) -> Option<Result<lpm::Results, String>> {
+        self.package_results.borrow().get(query).cloned().flatten()
+    }
+
+    pub fn package(&self, name: &str) -> Option<lpm::Package> {
+        self.package_results
+            .borrow()
+            .values()
+            .filter_map(|r| r.as_ref()?.as_ref().ok())
+            .find_map(|r| r.packages.iter().find(|p| p.name == name).cloned())
+    }
+
+    pub fn package_busy(&self) -> bool {
+        self.package_job.borrow().as_ref().is_some_and(|j| j.running)
+    }
+
+    /// Najpierw pokazuje polecenie i pyta.
+    pub fn change_package(self: &Rc<Self>, remove: bool, source: &str, id: &str, name: &str) {
+        if self.package_busy() {
+            self.toast("Poczekaj, aż skończy się poprzednia instalacja");
+            return;
+        }
+        let (source, id, name) = (source.to_string(), id.to_string(), name.to_string());
+        let this = self.clone();
+        let (asked_source, asked_id) = (source.clone(), id.clone());
+        background(
+            move || lpm::plan(remove, &asked_source, &asked_id),
+            move |plan| {
+                let plan = match plan {
+                    Ok(plan) => plan,
+                    Err(e) => return this.toast(&e),
+                };
+                let (question, button) = if remove {
+                    (format!("Usunąć {name}?"), "Usuń")
+                } else {
+                    (format!("Zainstalować {name} ({source})?"), "Zainstaluj")
+                };
+                let mut detail = plan.commands.join("\n");
+                if let Some(warning) = &plan.warning {
+                    detail = format!("{warning}\n\n{detail}");
+                }
+                let store = this.clone();
+                this.confirm(&question, &detail, button, move || {
+                    store.start_package(remove, source.clone(), id.clone(), name.clone());
+                });
+            },
+        );
+    }
+
+    fn start_package(self: &Rc<Self>, remove: bool, source: String, id: String, name: String) {
+        if self.package_busy() {
+            return;
+        }
+        let cancel = lpm::Cancel::default();
+        let verb = if remove { "Usuwanie" } else { "Instalacja" };
+        let title = format!("{verb}: {name} ({source})");
+        *self.package_job.borrow_mut() = Some(PackageJob {
+            key: name.clone(),
+            title: title.clone(),
+            lines: Vec::new(),
+            running: true,
+            cancel: cancel.clone(),
+        });
+        self.changed();
+        self.toast(&title);
+
+        let (tx, rx) = async_channel::unbounded::<String>();
+        let this = self.clone();
+        glib::spawn_future_local(async move {
+            while let Ok(line) = rx.recv().await {
+                if let Some(job) = this.package_job.borrow_mut().as_mut() {
+                    job.lines.push(line);
+                    if job.lines.len() > 8 {
+                        job.lines.remove(0);
+                    }
+                }
+                this.changed();
+            }
+        });
+        let this = self.clone();
+        background(
+            move || lpm::change(remove, &source, &id, &name, tx, &cancel),
+            move |result| {
+                let message = match &result {
+                    Ok(()) => format!("{title} — gotowe"),
+                    Err(e) => format!("{title} — {e}"),
+                };
+                if let Some(job) = this.package_job.borrow_mut().as_mut() {
+                    job.running = false;
+                    job.title = message.clone();
+                }
+                this.toast(&message);
+                // stan „zainstalowany” w wynikach jest już nieaktualny
+                this.package_results.borrow_mut().clear();
+                this.refresh_packages();
+                if matches!(*this.page.borrow(), Page::Search(_) | Page::Packages(_) | Page::Installed) {
+                    this.render(gtk4::StackTransitionType::None);
+                }
+                if this.tasks.borrow().is_empty() && !this.window.is_visible() {
+                    this.app.quit();
+                }
+            },
+        );
+    }
+
+    pub fn cancel_package(&self) {
+        if let Some(job) = self.package_job.borrow().as_ref() {
+            job.cancel.cancel();
+        }
+    }
+
+    pub fn launch_package(&self, entry: &lpm::Entry) {
+        match lpm::launch(entry) {
+            Ok(()) => self.toast(&format!("Uruchamiam: {}", entry.name)),
+            Err(e) => self.toast(&e),
+        }
     }
 
     // --- Stan ----------------------------------------------------------------
@@ -669,7 +871,7 @@ impl Store {
                 }
                 self.changed();
                 self.refresh_installed(false);
-                if self.tasks.borrow().is_empty() && !self.window.is_visible() {
+                if self.tasks.borrow().is_empty() && !self.package_busy() && !self.window.is_visible() {
                     self.app.quit();
                 }
             }

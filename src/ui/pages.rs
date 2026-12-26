@@ -9,7 +9,7 @@ use gtk4::prelude::*;
 use gtk4::{gio, glib};
 
 use super::widgets::{action_button, app_row, apply_state, icon, label, line, paragraph, remote_picture, set_icon};
-use super::{ButtonState, Page, Store, background};
+use super::{ButtonState, Page, Store, background, packages};
 use crate::catalog::{App, Catalog};
 use crate::{flatpak, online};
 
@@ -125,6 +125,12 @@ fn status(icon_name: &str, title: &str, hint: &str) -> gtk4::Box {
 }
 
 pub fn build(store: &Rc<Store>, page: &Page) -> gtk4::Widget {
+    // dział pakietów nie czeka na katalog Flathuba
+    match page {
+        Page::Packages(query) => return packages::browse(store, query),
+        Page::Package(name) => return packages::details(store, name),
+        _ => {}
+    }
     if store.loading.get() {
         let spinner = gtk4::Spinner::builder()
             .spinning(true)
@@ -136,7 +142,7 @@ pub fn build(store: &Rc<Store>, page: &Page) -> gtk4::Widget {
         return spinner.upcast();
     }
     let catalog = store.catalog.borrow().clone();
-    if catalog.apps.is_empty() && !matches!(page, Page::Installed | Page::Updates) {
+    if catalog.apps.is_empty() && !matches!(page, Page::Installed | Page::Updates | Page::Search(_)) {
         return status(
             "software-update-available-symbolic",
             "Brak katalogu aplikacji",
@@ -151,14 +157,13 @@ pub fn build(store: &Rc<Store>, page: &Page) -> gtk4::Widget {
             let ids = indices_to_ids(&catalog, catalog.in_category(key, &store.rank()));
             app_grid(store, title, ids, true)
         }
-        Page::Search(query) => {
+        Page::Search(query) => search(store, &catalog, query),
+        Page::All(query) => {
             let ids = indices_to_ids(&catalog, catalog.search(query, &store.rank()));
-            if ids.is_empty() {
-                status("system-search-symbolic", "Nic nie pasuje", &format!("Brak aplikacji dla „{query}”.")).upcast()
-            } else {
-                app_grid(store, &format!("Wyniki dla „{query}”"), ids, false)
-            }
+            app_grid(store, &format!("Aplikacje dla „{query}”"), ids, false)
         }
+        // obsłużone wyżej
+        Page::Packages(_) | Page::Package(_) => gtk4::Box::default().upcast(),
         Page::Favorites => {
             let mut ids: Vec<String> = store
                 .favorites
@@ -181,6 +186,22 @@ pub fn build(store: &Rc<Store>, page: &Page) -> gtk4::Widget {
             None => status("dialog-question-symbolic", "Nie ma takiej aplikacji", id).upcast(),
         },
     }
+}
+
+/// Aplikacje z katalogu od razu, pod nimi pakiety z pozostałych źródeł.
+fn search(store: &Rc<Store>, catalog: &Catalog, query: &str) -> gtk4::Widget {
+    let page = column();
+    let found = indices_to_ids(catalog, catalog.search(query, &store.rank()));
+    let apps: Vec<&App> = found.iter().take(8).filter_map(|id| catalog.get(id)).collect();
+    if apps.is_empty() {
+        page.append(&label(&format!("Brak aplikacji Flatpak dla „{query}”."), "dim"));
+    } else {
+        let more = (found.len() > apps.len()).then(|| Page::All(query.to_string()));
+        section(store, &page, "Aplikacje", &apps, more);
+    }
+    page.append(&label("Z innych źródeł", "heading"));
+    page.append(&packages::results(store, query, 8, Rc::default()));
+    scrolled(&page).upcast()
 }
 
 fn indices_to_ids(catalog: &Catalog, indices: Vec<usize>) -> Vec<String> {
@@ -412,6 +433,24 @@ fn crystal_reduce_motion() -> bool {
 
 fn home(store: &Rc<Store>, catalog: &Catalog) -> gtk4::Widget {
     let page = column();
+    let banner = gtk4::Box::builder().spacing(18).css_classes(["banner"]).build();
+    let words = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(6)
+        .hexpand(true)
+        .build();
+    words.append(&label("Jeden sklep, wszystkie źródła", "banner-title"));
+    words.append(&line("Flathub oraz system, pacman, Ubuntu, Snap i AUR przez lpm", "banner-text"));
+    banner.append(&words);
+    let open = gtk4::Button::builder()
+        .label("Przeglądaj pakiety")
+        .css_classes(["pill", "primary"])
+        .valign(gtk4::Align::Center)
+        .build();
+    let this = store.clone();
+    open.connect_clicked(move |_| this.open(Page::Packages(String::new())));
+    banner.append(&open);
+    page.append(&banner);
     let week = (glib::real_time() / 1_000_000 / (7 * 24 * 3600)) as usize;
     let picks = weekly(catalog, week);
     if let Some(hero) = carousel(store, &picks) {
@@ -613,7 +652,8 @@ fn installed(store: &Rc<Store>, catalog: &Catalog, updates_only: bool) -> gtk4::
         .cloned()
         .collect();
     apps.sort_by_cached_key(|a| a.name.to_lowercase());
-    if apps.is_empty() {
+    let others = !updates_only && !store.packages_installed.borrow().is_empty();
+    if apps.is_empty() && !others {
         return if updates_only {
             status("emblem-ok-symbolic", "Wszystko aktualne", "Nowe wersje pojawią się tutaj.").upcast()
         } else {
@@ -641,6 +681,10 @@ fn installed(store: &Rc<Store>, catalog: &Catalog, updates_only: bool) -> gtk4::
         header.append(&all);
     }
     page.append(&header);
+    // na górze, bo lista flatpaków bywa długa
+    if !updates_only {
+        page.append(&packages::installed_section(store));
+    }
 
     for app in apps {
         let entry = catalog.get(&app.id);
