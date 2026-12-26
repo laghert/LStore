@@ -24,12 +24,52 @@ const CATEGORIES: [(&str, &str, &str); 8] = [
     ("Utility", "Narzędzia", "cat-tools"),
 ];
 
-/// Wybór na duży baner; pokazują się te, które są w katalogu.
-const FEATURED: [(&str, &str); 3] = [
-    ("org.kde.krita", "hero-violet"),
-    ("org.blender.Blender", "hero-amber"),
-    ("com.obsproject.Studio", "hero-teal"),
+/// Z tej puli co tydzień zmienia się zestaw aplikacji tygodnia.
+const PICKS: [&str; 28] = [
+    "org.kde.krita",
+    "org.blender.Blender",
+    "com.obsproject.Studio",
+    "org.godotengine.Godot",
+    "org.kde.kdenlive",
+    "org.inkscape.Inkscape",
+    "com.heroicgameslauncher.hgl",
+    "org.prismlauncher.PrismLauncher",
+    "md.obsidian.Obsidian",
+    "org.gimp.GIMP",
+    "org.videolan.VLC",
+    "org.libreoffice.LibreOffice",
+    "org.audacityteam.Audacity",
+    "org.darktable.Darktable",
+    "fr.handbrake.ghb",
+    "net.lutris.Lutris",
+    "org.freecad.FreeCAD",
+    "org.musescore.MuseScore",
+    "com.visualstudio.code",
+    "org.shotcut.Shotcut",
+    "org.kde.okular",
+    "com.usebottles.bottles",
+    "io.mrarm.mcpelauncher",
+    "org.ardour.Ardour",
+    "org.mozilla.Thunderbird",
+    "org.telegram.desktop",
+    "net.supertuxkart.SuperTuxKart",
+    "org.openttd.OpenTTD",
 ];
+
+const HERO_COLORS: [&str; 6] = ["hero-violet", "hero-amber", "hero-teal", "hero-rose", "hero-blue", "hero-green"];
+
+const HEROES: usize = 8;
+const CARDS: usize = 6;
+
+/// Aplikacje tego tygodnia: kolejny wycinek puli, zawijany po końcu.
+fn weekly<'a>(catalog: &'a Catalog, week: usize) -> Vec<&'a App> {
+    let available: Vec<&App> = PICKS.iter().filter_map(|id| catalog.get(id)).collect();
+    if available.is_empty() {
+        return available;
+    }
+    let start = week * HEROES % available.len();
+    available.iter().cycle().skip(start).take(available.len().min(HEROES + CARDS)).copied().collect()
+}
 
 /// Gdy nie ma listy popularności (pierwsze uruchomienie bez sieci).
 const STAPLES: [&str; 12] = [
@@ -147,12 +187,22 @@ fn indices_to_ids(catalog: &Catalog, indices: Vec<usize>) -> Vec<String> {
     indices.into_iter().map(|i| catalog.apps[i].id.clone()).collect()
 }
 
-fn category_tiles(store: &Rc<Store>) -> gtk4::Grid {
-    let grid = gtk4::Grid::builder().row_spacing(12).column_spacing(12).column_homogeneous(true).build();
+fn category_tiles(store: &Rc<Store>, catalog: &Catalog) -> gtk4::Grid {
+    let grid = gtk4::Grid::builder().row_spacing(14).column_spacing(14).column_homogeneous(true).build();
+    // Aplikacja należy często do kilku kategorii, a na kafelkach ma się pojawić raz.
+    let mut shown = std::collections::HashSet::new();
     for (i, (key, title, class)) in CATEGORIES.iter().enumerate() {
-        let text = label(title, "name");
-        text.set_valign(gtk4::Align::End);
-        let tile = gtk4::Button::builder().child(&text).css_classes(["category", class]).hexpand(true).build();
+        // Ikony najpopularniejszych aplikacji mówią o kategorii więcej niż sam kolor.
+        let icons = gtk4::Box::builder().spacing(8).build();
+        let fresh = catalog.in_category(key, &store.rank()).into_iter().filter(|i| !shown.contains(i));
+        for index in fresh.take(3).collect::<Vec<_>>() {
+            shown.insert(index);
+            icons.append(&icon(Some(&catalog.apps[index]), 46));
+        }
+        let content = gtk4::Box::builder().orientation(gtk4::Orientation::Vertical).spacing(16).build();
+        content.append(&icons);
+        content.append(&line(title, "category-title"));
+        let tile = gtk4::Button::builder().child(&content).css_classes(["category", class]).hexpand(true).build();
         let this = store.clone();
         tile.connect_clicked(move |_| this.open(Page::Category(key, title)));
         grid.attach(&tile, (i % 4) as i32, (i / 4) as i32, 1, 1);
@@ -163,48 +213,121 @@ fn category_tiles(store: &Rc<Store>) -> gtk4::Grid {
 fn categories(store: &Rc<Store>) -> gtk4::Widget {
     let page = column();
     page.append(&label("Kategorie", "heading"));
-    page.append(&category_tiles(store));
+    page.append(&category_tiles(store, &store.catalog.borrow()));
     scrolled(&page).upcast()
+}
+
+/// Całe pole otwiera stronę aplikacji; przyciski w środku działają po swojemu.
+fn clickable(widget: &impl IsA<gtk4::Widget>, store: &Rc<Store>, id: &str) {
+    let click = gtk4::GestureClick::new();
+    let (this, id) = (store.clone(), id.to_string());
+    click.connect_released(move |gesture, _, x, y| {
+        let on_button = gesture
+            .widget()
+            .and_then(|w| w.pick(x, y, gtk4::PickFlags::DEFAULT).map(|t| (w, t)))
+            .is_some_and(|(w, mut target)| loop {
+                if target.is::<gtk4::Button>() {
+                    break true;
+                }
+                match target.parent() {
+                    Some(parent) if parent != w => target = parent,
+                    _ => break false,
+                }
+            });
+        if !on_button {
+            this.open(Page::Details(id.clone()));
+        }
+    });
+    widget.add_controller(click);
+    widget.set_cursor_from_name(Some("pointer"));
 }
 
 fn hero(store: &Rc<Store>, app: &App, class: &str) -> gtk4::Widget {
     let text = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(6)
-        .valign(gtk4::Align::End)
+        .spacing(10)
+        .valign(gtk4::Align::Center)
         .hexpand(true)
         .build();
-    text.append(&label("Warto poznać", "kicker"));
+    let image = icon(Some(app), 96);
+    image.set_halign(gtk4::Align::Start);
+    text.append(&image);
     text.append(&line(&app.name, "hero-title"));
-    text.append(&line(&app.summary, ""));
-    let image = icon(Some(app), 88);
-    image.set_valign(gtk4::Align::End);
-    let open = gtk4::Box::builder().spacing(18).hexpand(true).build();
-    open.append(&image);
-    open.append(&text);
-    let open = gtk4::Button::builder().child(&open).hexpand(true).css_classes(["row-open"]).build();
-    let (this, id) = (store.clone(), app.id.clone());
-    open.connect_clicked(move |_| this.open(Page::Details(id.clone())));
+    text.append(&line(&app.summary, "hero-summary"));
+    let button = action_button(store, &app.id);
+    button.set_halign(gtk4::Align::Start);
+    button.set_margin_top(6);
+    button.add_css_class("primary");
+    button.add_css_class("big");
+    text.append(&button);
 
-    let row = gtk4::Box::builder().spacing(20).css_classes(["hero", class]).build();
-    row.append(&open);
+    let row = gtk4::Box::builder().spacing(24).css_classes(["hero", class]).build();
+    row.append(&text);
     if let Some(url) = app.screenshots.first() {
-        let shot = remote_picture(url, 330, 200);
+        let shot = remote_picture(url, 460, 270);
         shot.set_valign(gtk4::Align::Center);
         row.append(&shot);
     }
-    let button = action_button(store, &app.id);
-    button.set_valign(gtk4::Align::End);
-    button.add_css_class("primary");
-    row.append(&button);
+    clickable(&row, store, &app.id);
     row.upcast()
 }
 
+/// Karta z dużym zrzutem ekranu.
+fn card(store: &Rc<Store>, app: &App) -> gtk4::Widget {
+    let out = gtk4::Box::builder().orientation(gtk4::Orientation::Vertical).css_classes(["card"]).build();
+    match app.screenshots.first() {
+        Some(url) => out.append(&remote_picture(url, 320, 220)),
+        None => {
+            let big = icon(Some(app), 96);
+            big.set_height_request(220);
+            out.append(&big);
+        }
+    }
+    let text = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(2)
+        .valign(gtk4::Align::Center)
+        .hexpand(true)
+        .build();
+    text.append(&line(&app.name, "name"));
+    text.append(&line(&app.summary, "dim"));
+    let row = gtk4::Box::builder().spacing(10).css_classes(["card-row"]).build();
+    row.append(&icon(Some(app), 48));
+    row.append(&text);
+    row.append(&action_button(store, &app.id));
+    out.append(&row);
+    clickable(&out, store, &app.id);
+    out.upcast()
+}
+
+/// Nagłówek działu i siatka wierszy w dwóch kolumnach.
+fn section(store: &Rc<Store>, page: &gtk4::Box, title: &str, apps: &[&App], more: Option<Page>) {
+    if apps.is_empty() {
+        return;
+    }
+    let header = gtk4::Box::builder().spacing(12).build();
+    header.append(&line(title, "heading"));
+    if let Some(target) = more {
+        let all = gtk4::Button::builder().label("Zobacz wszystkie").css_classes(["link"]).build();
+        let this = store.clone();
+        all.connect_clicked(move |_| this.open(target.clone()));
+        header.append(&all);
+    }
+    page.append(&header);
+    let grid = gtk4::Grid::builder().row_spacing(8).column_spacing(24).column_homogeneous(true).build();
+    for (i, app) in apps.iter().enumerate() {
+        grid.attach(&app_row(store, app), (i % 2) as i32, (i / 2) as i32, 1, 1);
+    }
+    page.append(&grid);
+}
+
 /// Baner z kilkoma aplikacjami, zmieniający się sam, dopóki nie ma nad nim kursora.
-fn carousel(store: &Rc<Store>, catalog: &Catalog) -> Option<gtk4::Widget> {
-    let featured: Vec<(&App, &str)> = FEATURED
+fn carousel(store: &Rc<Store>, apps: &[&App]) -> Option<gtk4::Widget> {
+    let featured: Vec<(&App, &str)> = apps
         .iter()
-        .filter_map(|(id, class)| Some((catalog.get(id)?, *class)))
+        .take(HEROES)
+        .enumerate()
+        .map(|(i, app)| (*app, HERO_COLORS[i % HERO_COLORS.len()]))
         .collect();
     if featured.is_empty() {
         return None;
@@ -251,6 +374,7 @@ fn carousel(store: &Rc<Store>, catalog: &Catalog) -> Option<gtk4::Widget> {
     stack.add_controller(hover.clone());
     let weak = stack.downgrade();
     if !crystal_reduce_motion() {
+        let show = show.clone();
         glib::timeout_add_local(Duration::from_secs(7), move || {
             let Some(stack) = weak.upgrade() else { return glib::ControlFlow::Break };
             if stack.is_mapped() && !hover.contains_pointer() {
@@ -259,9 +383,26 @@ fn carousel(store: &Rc<Store>, catalog: &Catalog) -> Option<gtk4::Widget> {
             glib::ControlFlow::Continue
         });
     }
-    let out = gtk4::Box::builder().orientation(gtk4::Orientation::Vertical).spacing(8).build();
+    let nav = gtk4::Box::builder().spacing(14).halign(gtk4::Align::Center).build();
+    let arrow = |icon_name: &str, tip: &str, step: usize| {
+        let button = gtk4::Button::builder()
+            .icon_name(icon_name)
+            .tooltip_text(tip)
+            .css_classes(["icon-button"])
+            .build();
+        let (show, stack) = (show.clone(), stack.clone());
+        button.connect_clicked(move |_| {
+            let now = stack.visible_child_name().and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);
+            show((now + step) % count);
+        });
+        button
+    };
+    nav.append(&arrow("go-previous-symbolic", "Poprzednia", count - 1));
+    nav.append(&dots);
+    nav.append(&arrow("go-next-symbolic", "Następna", 1));
+    let out = gtk4::Box::builder().orientation(gtk4::Orientation::Vertical).spacing(10).build();
     out.append(&stack);
-    out.append(&dots);
+    out.append(&nav);
     Some(out.upcast())
 }
 
@@ -271,8 +412,23 @@ fn crystal_reduce_motion() -> bool {
 
 fn home(store: &Rc<Store>, catalog: &Catalog) -> gtk4::Widget {
     let page = column();
-    if let Some(hero) = carousel(store, catalog) {
+    let week = (glib::real_time() / 1_000_000 / (7 * 24 * 3600)) as usize;
+    let picks = weekly(catalog, week);
+    if let Some(hero) = carousel(store, &picks) {
+        page.append(&label("Aplikacje tygodnia", "heading"));
         page.append(&hero);
+    }
+
+    let cards: Vec<&App> = picks.iter().skip(HEROES).take(CARDS).copied().collect();
+    if !cards.is_empty() {
+        page.append(&label("Wyróżnione", "heading"));
+        let grid = gtk4::Grid::builder().row_spacing(16).column_spacing(16).column_homogeneous(true).build();
+        for (i, app) in cards.iter().enumerate() {
+            let widget = card(store, app);
+            grid.attach(&widget, (i % 2) as i32, (i / 2) as i32, 1, 1);
+            calcite::motion::fade_in_after(&widget, i as f64 * 0.04);
+        }
+        page.append(&grid);
     }
 
     let rank = store.rank();
@@ -289,17 +445,28 @@ fn home(store: &Rc<Store>, catalog: &Catalog) -> gtk4::Widget {
         popular.sort_by_key(|p| p.0);
         "Popularne"
     };
-    page.append(&label(title, "heading"));
-    let grid = gtk4::Grid::builder().row_spacing(8).column_spacing(24).column_homogeneous(true).build();
-    for (i, (_, app)) in popular.iter().take(12).enumerate() {
-        let row = app_row(store, app);
-        grid.attach(&row, (i % 2) as i32, (i / 2) as i32, 1, 1);
-        calcite::motion::fade_in_after(&row, i.min(9) as f64 * 0.025);
+    let top: Vec<&App> = popular.iter().take(16).map(|p| p.1).collect();
+    section(store, &page, title, &top, None);
+
+    // Świeże wydania tylko wśród znanych aplikacji, inaczej lista to przypadkowe drobiazgi.
+    let mut fresh: Vec<&App> = popular.iter().skip(16).map(|p| p.1).filter(|a| a.updated > 0).collect();
+    fresh.sort_by_key(|a| std::cmp::Reverse(a.updated));
+    fresh.truncate(8);
+    section(store, &page, "Ostatnio zaktualizowane", &fresh, None);
+
+    for (key, title, _) in CATEGORIES.iter().take(5) {
+        let apps: Vec<&App> = catalog
+            .in_category(key, &rank)
+            .into_iter()
+            .map(|i| &catalog.apps[i])
+            .filter(|a| !top.iter().any(|t| t.id == a.id))
+            .take(6)
+            .collect();
+        section(store, &page, title, &apps, Some(Page::Category(key, title)));
     }
-    page.append(&grid);
     drop(rank);
     page.append(&label("Kategorie", "heading"));
-    page.append(&category_tiles(store));
+    page.append(&category_tiles(store, catalog));
     scrolled(&page).upcast()
 }
 

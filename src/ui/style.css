@@ -28,17 +28,17 @@ progressbar > trough > progress { min-height: 6px; border-radius: 6px; backgroun
 .body { color: #c9cdd8; }
 
 button.pill {
-  border-radius: 99px; min-height: 32px; min-width: 72px; padding: 0 16px;
-  font-weight: 700; border: none; box-shadow: none;
-  background: rgba(255, 255, 255, 0.10); color: #8ab8ff;
+  border-radius: 99px; min-height: 40px; min-width: 108px; padding: 0 20px;
+  font-size: 1.04em; font-weight: 700; border: none; box-shadow: none;
+  background: rgba(255, 255, 255, 0.12); color: #8ab8ff;
 }
-button.pill:hover { background: rgba(255, 255, 255, 0.16); }
-button.pill:active { background: rgba(255, 255, 255, 0.22); }
+button.pill:hover { background: rgba(255, 255, 255, 0.19); }
+button.pill:active { background: rgba(255, 255, 255, 0.26); }
 button.pill:disabled { color: #8b91a0; }
 button.pill.primary { background: #3b82f6; color: #ffffff; }
 button.pill.primary:hover { background: #5193f7; }
 button.pill.primary:disabled { background: #2a3a58; color: #c9cdd8; }
-button.pill.big { min-width: 130px; min-height: 40px; }
+button.pill.big { min-width: 160px; min-height: 48px; font-size: 1.15em; }
 button.icon-button { border-radius: 99px; min-width: 40px; min-height: 40px; padding: 0; background: rgba(255, 255, 255, 0.08); border: none; box-shadow: none; }
 button.icon-button:hover { background: rgba(255, 255, 255, 0.15); }
 button.link { background: transparent; border: none; box-shadow: none; color: #8ab8ff; padding: 2px 4px; font-weight: 600; }
@@ -56,12 +56,19 @@ gridview.apps > child:hover { background: rgba(255, 255, 255, 0.05); }
 .grid-row { padding: 10px; }
 .list-row { background: #181a20; border-radius: 16px; padding: 4px 14px 4px 4px; }
 
-.hero { border-radius: 22px; padding: 20px 24px; min-height: 232px; }
-.hero-violet { background: #2b2250; }
-.hero-amber { background: #4a2c17; }
-.hero-teal { background: #15393a; }
-.hero-title { font-size: 2.4em; font-weight: 800; letter-spacing: -0.02em; }
-.kicker { font-size: 0.85em; font-weight: 600; opacity: 0.75; }
+.hero { border-radius: 24px; padding: 26px 30px; min-height: 290px; transition: filter 160ms ease-out; }
+.hero:hover { filter: brightness(1.1); }
+.hero-violet { background: linear-gradient(135deg, #3a2b72, #221a3d); }
+.hero-amber { background: linear-gradient(135deg, #6b3d18, #33200f); }
+.hero-teal { background: linear-gradient(135deg, #17595a, #0f2b2c); }
+.hero-rose { background: linear-gradient(135deg, #6e2446, #301423); }
+.hero-blue { background: linear-gradient(135deg, #1e4a86, #122544); }
+.hero-green { background: linear-gradient(135deg, #256040, #122d20); }
+.hero-title { font-size: 2.6em; font-weight: 800; letter-spacing: -0.02em; }
+.hero-summary { font-size: 1.1em; color: rgba(255, 255, 255, 0.82); }
+.card { background: #181a20; border-radius: 18px; padding: 8px; transition: background-color 140ms ease-out; }
+.card:hover { background: #20232c; }
+.card-row { padding: 10px 6px 4px 6px; }
 button.dot {
   min-width: 7px; min-height: 7px; padding: 0; border-radius: 7px; border: none; box-shadow: none;
   background: rgba(255, 255, 255, 0.25); transition: min-width 200ms ease-out;
@@ -69,20 +76,20 @@ button.dot {
 button.dot.current { min-width: 20px; background: #ffffff; }
 
 button.category {
-  min-height: 80px; border-radius: 16px; padding: 14px; border: none; box-shadow: none;
-  transition: filter 140ms ease-out, transform 140ms ease-out;
+  min-height: 112px; border-radius: 18px; padding: 18px; border: 1px solid transparent; box-shadow: none;
+  transition: border-color 140ms ease-out, filter 140ms ease-out;
 }
-button.category:hover { filter: brightness(1.2); transform: translateY(-2px); }
-button.category:active { transform: scale(0.98); }
-.cat-work { background: #1d3a5f; }
-.cat-graphics { background: #4a2147; }
-.cat-games { background: #1f4a35; }
-.cat-media { background: #5a2f1d; }
-.cat-dev { background: #2d2f66; }
-.cat-net { background: #174a55; }
-.cat-edu { background: #52451b; }
-.cat-tools { background: #383c47; }
-
+button.category:hover { filter: brightness(1.15); border-color: rgba(255, 255, 255, 0.22); }
+button.category:active { filter: brightness(0.95); }
+.category-title { font-size: 1.15em; font-weight: 700; color: #ffffff; }
+.cat-work { background: linear-gradient(140deg, #2a5286, #172c49); }
+.cat-graphics { background: linear-gradient(140deg, #6e3069, #361833); }
+.cat-games { background: linear-gradient(140deg, #2c6b4a, #163527); }
+.cat-media { background: linear-gradient(140deg, #83432a, #422215); }
+.cat-dev { background: linear-gradient(140deg, #42449a, #22234c); }
+.cat-net { background: linear-gradient(140deg, #226b7b, #11363e); }
+.cat-edu { background: linear-gradient(140deg, #796528, #3c3214); }
+.cat-tools { background: linear-gradient(140deg, #525868, #2a2d36); }
 .shot { border-radius: 16px; background: #1b1e26; }
 .info-card { background: #181a20; border-radius: 14px; padding: 13px 16px; }
 

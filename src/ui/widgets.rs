@@ -105,16 +105,19 @@ pub fn app_row(store: &Rc<Store>, app: &App) -> gtk4::Box {
     row
 }
 
-/// Obrazek z sieci; miejsce zajmuje od razu, więc nic nie przeskakuje.
-pub fn remote_picture(url: &str, width: i32, height: i32) -> gtk4::Picture {
+/// Obrazek z sieci o stałym miejscu na ekranie, więc po wczytaniu nic nie przeskakuje.
+pub fn remote_picture(url: &str, width: i32, height: i32) -> gtk4::Overlay {
     let picture = gtk4::Picture::builder()
         .content_fit(gtk4::ContentFit::Cover)
         .can_shrink(true)
-        .width_request(width)
-        .height_request(height)
+        .build();
+    // Nakładka nie bierze udziału w mierzeniu: duży plik nie rozepchnie układu.
+    let frame = gtk4::Overlay::builder()
         .css_classes(["shot"])
         .overflow(gtk4::Overflow::Hidden)
         .build();
+    frame.set_child(Some(&gtk4::Box::builder().width_request(width).height_request(height).build()));
+    frame.add_overlay(&picture);
     let (url, weak) = (url.to_string(), picture.downgrade());
     background(
         move || online::image(&url).and_then(|p| gdk::Texture::from_filename(p).ok()),
@@ -125,5 +128,5 @@ pub fn remote_picture(url: &str, width: i32, height: i32) -> gtk4::Picture {
             }
         },
     );
-    picture
+    frame
 }

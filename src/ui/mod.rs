@@ -181,7 +181,11 @@ impl Store {
 
         let nav = IndicatorBox::new();
         nav.set_radius(11.0);
-        let updates_badge = gtk4::Label::builder().css_classes(["badge"]).visible(false).build();
+        let updates_badge = gtk4::Label::builder()
+            .css_classes(["badge"])
+            .valign(gtk4::Align::Center)
+            .visible(false)
+            .build();
         let nav_buttons: Vec<gtk4::Button> = NAV
             .iter()
             .enumerate()

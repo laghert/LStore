@@ -22,6 +22,8 @@ pub struct App {
     pub screenshots: Vec<String>,
     pub release_version: String,
     pub release_notes: String,
+    /// Kiedy wyszło ostatnie wydanie (czas uniksowy, 0 = nie wiadomo).
+    pub updated: i64,
     pub verified: bool,
     /// Pełny ref, np. `app/org.gimp.GIMP/x86_64/stable`.
     pub flatpak_ref: String,
@@ -265,6 +267,7 @@ fn parse_app(c: Node, lang: &str, dir: &Path) -> Option<App> {
         icon,
         screenshots,
         release_version: release.and_then(|r| r.attribute("version")).unwrap_or_default().to_string(),
+        updated: release.and_then(|r| r.attribute("timestamp")).and_then(|t| t.parse().ok()).unwrap_or(0),
         release_notes: release.map(|r| description(r, lang)).unwrap_or_default(),
         verified: child(c, "custom").is_some_and(|n| {
             children(n, "value").any(|v| v.attribute("key") == Some("flathub::verification::verified") && text(v) == "true")
