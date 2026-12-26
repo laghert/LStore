@@ -1,26 +1,19 @@
-# LStore — Architektura i Integracja
+# LStore — architektura
 
-**LStore** jest natywnym sklepem z aplikacjami Flathub/Flatpak dla **CrystalDE**, zbudowanym w **Rust + GTK4 + Libadwaita**.
-
----
-
-## Przepływ danych i komponenty
+GTK4 + Calcite (bez libadwaity), pakiety przez libflatpak.
 
 | Moduł | Rola |
 |---|---|
-| `src/main.rs` | Okno główne (`AdwApplicationWindow`), widoki (`Home`, `Katalog`, `Ulubione`, `Zainstalowane`, `Ustawienia`), obsługa `--search`, kolejka instalacji oraz komunikacja JSONL z `crystalde.sock` |
-| `src/models.rs` | Struktury `Platform`, `AppSummary`, `AppDetails`, `InstallProgress`, historia wyszukiwania oraz lista ulubionych (`~/.config/lstore/`) |
-| `src/api/flathub.rs` | Klient Flathub API v2 oraz recenzji ODRS (popularne, kategorie, wyszukiwanie, metadane, uprawnienia, zrzuty ekranu) |
-| `src/api/curated.rs` | Wybór redakcji oraz fallback offline |
-| `src/installer.rs` | Wykonywanie `flatpak install/update/uninstall` w wątkach roboczych, parsowanie postępu, anulowanie zadań (`kill`), cache zainstalowanych aplikacji |
-| `src/image_loader.rs` | Dwupoziomowy cache ikon i zrzutów ekranu: pamięć LRU (`MEM_MAX_ENTRIES = 160`) + dysk (`~/.cache/lstore/images`) |
-| `src/settings.rs` | Trwała konfiguracja użytkownika (`~/.config/lstore/settings.json`) |
-| `src/ui/` | Komponenty UI: `app_card.rs`, `details_view.rs` (karuzela + lightbox), `installed_view.rs`, `settings_view.rs`, `style.css` |
+| `src/catalog.rs` | Katalog z lokalnych plików AppStream (`appstream.xml.gz` każdego źródła), wyszukiwanie i kategorie |
+| `src/flatpak.rs` | libflatpak: źródła, zainstalowane, rozmiary i uprawnienia, kolejka transakcji w jednym wątku |
+| `src/online.rs` | Dodatki z sieci: popularność z Flathuba, opinie ODRS, obrazki z pamięcią na dysku |
+| `src/island.rs` | Postęp na Dynamic Island (JSONL na `$XDG_RUNTIME_DIR/crystalde.sock`) |
+| `src/ui/` | Okno i stan (`mod.rs`), strony (`pages.rs`), wspólne klocki (`widgets.rs`), `style.css` |
 
----
+Zasady:
 
-## Integracja z CrystalDE
+- Nic blokującego w wątku interfejsu: praca idzie przez `ui::background` albo kolejkę transakcji.
+- Bez sieci działa przeglądanie, szukanie i lista zainstalowanych.
+- Zamknięcie okna w trakcie instalacji chowa je; program kończy się po zakończeniu kolejki.
 
-- **Dynamic Island**: postęp operacji Flatpak jest emitowany jako zdarzenia JSONL na gniazdo `$XDG_RUNTIME_DIR/crystalde.sock`.
-- **Spotlight**: wywołanie `lstore --search <zapytanie>` uruchamia aplikację bezpośrednio w trybie wyników wyszukiwania.
-- **Cross-kompilacja ARM64**: repozytorium zawiera konfigurację `.cargo/config.toml` oraz skrypty `scripts/aarch64-*`.
+Testy: `cargo test`, a instalacja i usuwanie na sztucznym repozytorium: `scripts/test-flatpak.sh`.
