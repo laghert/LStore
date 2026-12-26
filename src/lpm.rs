@@ -26,13 +26,26 @@ pub struct Package {
 }
 
 impl Package {
-    /// Zainstalowane źródło, potem pierwsze, z którego da się instalować, potem pierwsze.
+    /// Zainstalowane źródło, potem najbezpieczniejsze, z którego da się instalować (Flatpak przed
+    /// pakietem systemowym), potem pierwsze.
     pub fn preferred(&self) -> usize {
         self.variants
             .iter()
             .position(|v| v.installed)
-            .or_else(|| self.variants.iter().position(|v| v.why_not.is_none()))
+            .or_else(|| (0..self.variants.len()).filter(|&i| self.variants[i].why_not.is_none()).min_by_key(|&i| rank(&self.variants[i].source)))
             .unwrap_or(0)
+    }
+}
+
+/// Im niżej, tym mniejsze ryzyko dla systemu. Pakiet systemowy może kiedyś zablokować aktualizację,
+/// a AUR to skrypty od użytkowników.
+fn rank(source: &str) -> u8 {
+    match source {
+        "flatpak" => 0,
+        "snap" => 1,
+        "system" => 3,
+        "aur" => 4,
+        _ => 2,
     }
 }
 
@@ -288,5 +301,14 @@ mod tests {
         assert_eq!(results.packages.len(), 1);
         assert_eq!(results.packages[0].preferred(), 1);
         assert_eq!(results.errors, ["aur: x"]);
+    }
+
+    #[test]
+    fn flatpak_wins_over_a_system_package() {
+        let variant = |source: &str, installed| Variant { source: source.into(), id: "x".into(), version: "1".into(), size_mb: 0, installed, why_not: None };
+        let mut package = Package { name: "x".into(), summary: String::new(), variants: vec![variant("system", false), variant("aur", false), variant("flatpak", false)] };
+        assert_eq!(package.preferred(), 2);
+        package.variants[0].installed = true;
+        assert_eq!(package.preferred(), 0);
     }
 }
