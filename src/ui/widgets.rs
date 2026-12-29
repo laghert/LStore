@@ -18,8 +18,11 @@ pub fn clear(container: &gtk4::Box) {
 pub fn column() -> gtk4::Box {
     gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(20)
-        .css_classes(["page"])
+        .spacing(16)
+        .margin_start(24)
+        .margin_end(24)
+        .margin_top(12)
+        .margin_bottom(24)
         .build()
 }
 
@@ -47,23 +50,7 @@ pub fn set_icon(image: &gtk4::Image, app: Option<&App>) {
     }
 }
 
-pub fn label(text: &str, class: &str) -> gtk4::Label {
-    let label = gtk4::Label::builder().label(text).xalign(0.0).build();
-    if !class.is_empty() {
-        label.add_css_class(class);
-    }
-    label
-}
-
-/// Jedna linijka, skracana wielokropkiem.
-pub fn line(text: &str, class: &str) -> gtk4::Label {
-    let label = label(text, class);
-    label.set_ellipsize(pango::EllipsizeMode::End);
-    label.set_width_chars(4);
-    label.set_max_width_chars(1);
-    label.set_hexpand(true);
-    label
-}
+pub use calcite::ui::{label, line};
 
 pub fn paragraph(text: &str, class: &str) -> gtk4::Label {
     let label = label(text, class);
@@ -84,41 +71,33 @@ pub fn size_text(bytes: u64) -> String {
 }
 
 pub fn source_badge(source: &str) -> gtk4::Label {
-    let lower = source.to_ascii_lowercase();
-    let badge = gtk4::Label::new(Some(source));
-    badge.add_css_class("source");
-    badge.add_css_class(&format!("source-{lower}"));
-    badge.set_valign(gtk4::Align::Center);
-    badge
+    gtk4::Label::builder().label(source).css_classes(["cl-tag"]).valign(gtk4::Align::Center).build()
 }
 
-pub fn status_view(icon_name: &str, title: &str, hint: &str) -> gtk4::Box {
-    let out = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Vertical)
-        .spacing(12)
-        .valign(gtk4::Align::Center)
-        .halign(gtk4::Align::Center)
-        .vexpand(true)
-        .margin_top(48)
-        .margin_bottom(48)
-        .build();
-    let image = gtk4::Image::builder()
-        .icon_name(icon_name)
-        .pixel_size(56)
-        .css_classes(["dim"])
-        .build();
-    out.append(&image);
-    let title_label = label(title, "title");
-    title_label.set_xalign(0.5);
-    out.append(&title_label);
-    let hint_label = paragraph(hint, "dim");
-    hint_label.set_selectable(false);
-    hint_label.set_xalign(0.5);
-    hint_label.set_justify(gtk4::Justification::Center);
-    hint_label.set_max_width_chars(52);
-    out.append(&hint_label);
-    out
+/// Grupa wierszy w jednej karcie; ostatni wiersz nie ma linii pod spodem.
+pub fn group(rows: Vec<gtk4::Box>) -> gtk4::Box {
+    let panel = gtk4::Box::builder().orientation(gtk4::Orientation::Vertical).css_classes(["cl-group"]).build();
+    let last = rows.len().saturating_sub(1);
+    for (i, row) in rows.into_iter().enumerate() {
+        row.add_css_class("cl-row");
+        if i == last {
+            row.add_css_class("last");
+        }
+        panel.append(&row);
+    }
+    panel
 }
+
+/// Nagłówek sekcji z opcjonalnymi przyciskami po prawej.
+pub fn section(title: &str) -> gtk4::Box {
+    let head = gtk4::Box::builder().spacing(8).height_request(32).build();
+    let text = label(title, "cl-section");
+    text.set_hexpand(true);
+    head.append(&text);
+    head
+}
+
+pub use calcite::ui::empty_state as status_view;
 
 pub fn apply_state(button: &gtk4::Button, state: &ButtonState) {
     let (text, sensitive, primary) = match state {
@@ -140,7 +119,7 @@ pub fn apply_state(button: &gtk4::Button, state: &ButtonState) {
 /// Przycisk Pobierz / Otwórz / Aktualizuj, który sam nadąża za stanem.
 pub fn action_button(store: &Rc<Store>, id: &str) -> gtk4::Button {
     let button = gtk4::Button::builder()
-        .css_classes(["pill"])
+        .css_classes(["cl-btn"])
         .valign(gtk4::Align::Center)
         .build();
     apply_state(&button, &store.button_state(id));
@@ -161,7 +140,7 @@ pub fn action_button(store: &Rc<Store>, id: &str) -> gtk4::Button {
 pub fn ranked_row(store: &Rc<Store>, app: &App, rank: Option<usize>) -> gtk4::Box {
     let inner = gtk4::Box::builder().spacing(14).build();
     if let Some(n) = rank {
-        let num = label(&n.to_string(), "rank-num");
+        let num = label(&n.to_string(), "cl-dim");
         num.set_valign(gtk4::Align::Center);
         num.set_xalign(0.0);
         inner.append(&num);
@@ -173,19 +152,19 @@ pub fn ranked_row(store: &Rc<Store>, app: &App, rank: Option<usize>) -> gtk4::Bo
         .valign(gtk4::Align::Center)
         .hexpand(true)
         .build();
-    text.append(&line(&app.name, "name"));
-    text.append(&line(&app.summary, "dim"));
+    text.append(&line(&app.name, "cl-name"));
+    text.append(&line(&app.summary, "cl-dim"));
     inner.append(&text);
 
     let open = gtk4::Button::builder()
         .child(&inner)
         .hexpand(true)
-        .css_classes(["row-open"])
+        .css_classes(["cl-flat"])
         .build();
     let (this, id) = (store.clone(), app.id.clone());
     open.connect_clicked(move |_| this.open(Page::Details(id.clone())));
 
-    let row = gtk4::Box::builder().spacing(8).css_classes(["ranked-row"]).build();
+    let row = gtk4::Box::builder().spacing(8).css_classes(["cl-row"]).build();
     row.append(&open);
     row.append(&action_button(store, &app.id));
     row
@@ -193,10 +172,10 @@ pub fn ranked_row(store: &Rc<Store>, app: &App, rank: Option<usize>) -> gtk4::Bo
 
 /// Pasek postępu z anulowaniem, widoczny tylko w trakcie pracy nad tą aplikacją.
 pub fn progress_panel(store: &Rc<Store>, id: &str) -> gtk4::Box {
-    let status_label = line("", "dim");
+    let status_label = line("", "cl-dim");
     let cancel = gtk4::Button::builder()
         .label("Anuluj")
-        .css_classes(["pill"])
+        .css_classes(["cl-btn"])
         .valign(gtk4::Align::Center)
         .build();
     let (this, owned) = (store.clone(), id.to_string());
@@ -287,15 +266,9 @@ pub fn remote_picture(url: &str, width: i32, height: i32) -> gtk4::Overlay {
 
 /// Pasek offline, gdy katalog jest wczytany bez sieci.
 pub fn offline_banner() -> gtk4::Box {
-    let row = gtk4::Box::builder()
-        .spacing(12)
-        .css_classes(["offline-banner"])
-        .build();
+    let row = gtk4::Box::builder().spacing(12).css_classes(["cl-card"]).build();
     row.append(&gtk4::Image::from_icon_name("network-offline-symbolic"));
-    let text = line(
-        "Brak połączenia z siecią. Przeglądanie lokalnego katalogu i zainstalowanych działa normalnie.",
-        "",
-    );
+    let text = line("Brak połączenia z siecią. Przeglądanie katalogu i biblioteki działa normalnie.", "");
     row.append(&text);
     row
 }

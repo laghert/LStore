@@ -1,4 +1,4 @@
-//! Okno, pasek boczny, nawigacja i stan aplikacji LStore (kierunek D).
+//! Okno, pasek boczny, nawigacja i stan aplikacji LStore (układ na Calcite).
 
 mod categories;
 mod details;
@@ -9,7 +9,7 @@ mod packages;
 mod pages;
 mod search;
 mod state;
-mod theme;
+mod style;
 mod widgets;
 
 use std::cell::{Cell, RefCell};
@@ -18,6 +18,9 @@ use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::sync::mpsc::Sender;
 
+use calcite::shell::Shell;
+use calcite::sidebar::{Lead, Sidebar};
+use calcite::ui::{Kind, Toast};
 use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
 
@@ -26,14 +29,14 @@ use crate::flatpak::{self, Action, Event, Installed, Job};
 use crate::{external, island, lpm, online};
 
 pub use state::{ButtonState, PackageJob, Page, Task, Watcher};
-use state::{NAV_PRIMARY, NAV_SECONDARY};
 
-pub fn setup_style() {
-    let Some(display) = gdk::Display::default() else { return };
-    let mode = theme::preferred_mode();
-    let accent = theme::user_accent();
-    theme::install(&display, mode, &accent);
-}
+pub use style::setup as setup_style;
+
+const NAV: [(&str, &str, Page); 3] = [
+    ("go-home-symbolic", "Odkrywaj", Page::Home),
+    ("view-app-grid-symbolic", "Przeglądaj", Page::Categories),
+    ("folder-download-symbolic", "Biblioteka", Page::Installed),
+];
 
 /// Uruchamia blokującą pracę w tle i oddaje wynik w wątku interfejsu.
 pub fn background<T: Send + 'static>(
@@ -63,15 +66,12 @@ pub struct Store {
     pub window: gtk4::ApplicationWindow,
     app: gtk4::Application,
     content: gtk4::Stack,
-    nav_buttons: Vec<gtk4::Button>,
-    updates_badge: gtk4::Label,
+    sidebar: Sidebar,
+    nav_items: Vec<calcite::sidebar::Item>,
     search_entry: gtk4::SearchEntry,
-    queue_card: gtk4::Box,
-    queue_label: gtk4::Label,
-    queue_bar: gtk4::ProgressBar,
-    toast_box: gtk4::Revealer,
-    toast_label: gtk4::Label,
-    toast_seq: Rc<Cell<u64>>,
+    back_button: gtk4::Button,
+    queue: calcite::ops::OpCard,
+    toast: Toast,
 
     pub catalog: RefCell<Rc<Catalog>>,
     pub loading: Cell<bool>,
@@ -95,142 +95,50 @@ impl Store {
             .default_height(800)
             .css_classes(["lstore"])
             .build();
-        window.set_titlebar(Some(&gtk4::Box::builder().visible(false).build()));
+        let shell = Shell::new(208);
+        shell.attach(&window);
 
-        // Pasek boczny (kierunek D: 232 px, ciemne szkło, promień 26 px)
-        let sidebar_shell = gtk4::Box::builder()
-            .orientation(gtk4::Orientation::Vertical)
-            .css_classes(["sidebar-shell"])
-            .build();
-        let sidebar = gtk4::Box::builder()
-            .orientation(gtk4::Orientation::Vertical)
-            .spacing(4)
-            .width_request(232)
-            .vexpand(true)
-            .css_classes(["sidebar"])
-            .build();
+        let brand = calcite::ui::label("LStore", "cl-section");
+        brand.set_margin_start(10);
+        brand.set_margin_top(4);
+        brand.set_margin_bottom(8);
+        shell.sidebar.append(&brand);
+        let sidebar = Sidebar::new();
+        let nav_items: Vec<_> = NAV.iter().map(|(icon, title, _)| sidebar.item(Lead::Icon(icon), title)).collect();
+        shell.sidebar.append(sidebar.widget());
+        shell.sidebar.append(&gtk4::Box::builder().vexpand(true).build());
 
-        let controls = gtk4::Box::builder().spacing(8).css_classes(["window-row"]).build();
-        controls.append(&gtk4::WindowControls::new(gtk4::PackType::Start));
-        controls.append(&gtk4::Box::builder().hexpand(true).build());
-        controls.append(&gtk4::WindowControls::new(gtk4::PackType::End));
-        let handle = gtk4::WindowHandle::new();
-        handle.set_child(Some(&controls));
-        sidebar.append(&handle);
+        let queue = calcite::ops::OpCard::new();
+        shell.sidebar.append(&queue.root);
 
-        let brand = gtk4::Label::builder()
-            .label("LStore")
-            .xalign(0.0)
-            .css_classes(["brand-name"])
-            .margin_top(4)
-            .margin_bottom(10)
-            .build();
-        sidebar.append(&brand);
-
+        // Pasek: wstecz, wyszukiwarka na środku, menu.
+        let back_button = calcite::ui::icon_button("go-previous-symbolic", "Wstecz (Alt+←)");
+        let left = gtk4::Box::builder().width_request(40).build();
+        left.append(&back_button);
         let search_entry = gtk4::SearchEntry::builder()
-            .placeholder_text("Szukaj · Ctrl K")
+            .placeholder_text("Szukaj aplikacji i pakietów (Ctrl+K)")
             .search_delay(140)
-            .css_classes(["store-search"])
-            .margin_bottom(12)
+            .width_chars(36)
+            .css_classes(["cl-search"])
             .build();
-        sidebar.append(&search_entry);
+        search_entry.set_halign(gtk4::Align::Center);
+        search_entry.set_hexpand(true);
+        shell.toolbar.append(&left);
+        shell.toolbar.append(&search_entry);
 
-        let updates_badge = gtk4::Label::builder()
-            .css_classes(["badge"])
-            .valign(gtk4::Align::Center)
-            .visible(false)
-            .build();
+        let more = gtk4::Box::builder().width_request(40).halign(gtk4::Align::End).build();
+        let more_button = calcite::ui::icon_button("view-more-symbolic", "Więcej");
+        more.append(&more_button);
+        shell.toolbar.append(&more);
 
-        let mut nav_buttons = Vec::new();
-        for (title, _) in NAV_PRIMARY {
-            let lbl = gtk4::Label::builder()
-                .label(title)
-                .xalign(0.0)
-                .hexpand(true)
-                .build();
-            let btn = gtk4::Button::builder()
-                .child(&lbl)
-                .css_classes(["nav"])
-                .build();
-            sidebar.append(&btn);
-            nav_buttons.push(btn);
-        }
-
-        let spacer_sep = gtk4::Box::builder().css_classes(["sidebar-sep"]).build();
-        sidebar.append(&spacer_sep);
-
-        for (idx, (title, _)) in NAV_SECONDARY.iter().enumerate() {
-            let row = gtk4::Box::builder().spacing(8).build();
-            row.append(
-                &gtk4::Label::builder()
-                    .label(*title)
-                    .xalign(0.0)
-                    .hexpand(true)
-                    .build(),
-            );
-            if idx == 1 {
-                row.append(&updates_badge);
-            }
-            let btn = gtk4::Button::builder()
-                .child(&row)
-                .css_classes(["nav"])
-                .build();
-            sidebar.append(&btn);
-            nav_buttons.push(btn);
-        }
-
-        sidebar.append(&gtk4::Box::builder().vexpand(true).build());
-
-        let queue_label = gtk4::Label::builder()
-            .xalign(0.0)
-            .ellipsize(gtk4::pango::EllipsizeMode::End)
-            .build();
-        let queue_bar = gtk4::ProgressBar::new();
-        let queue_card = gtk4::Box::builder()
-            .orientation(gtk4::Orientation::Vertical)
-            .spacing(8)
-            .css_classes(["queue-card"])
-            .visible(false)
-            .build();
-        queue_card.append(&queue_label);
-        queue_card.append(&queue_bar);
-        sidebar.append(&queue_card);
-
-        sidebar_shell.append(&sidebar);
-
-        // Zero przejść w GtkStack/GtkRevealer (ARCHITECTURE.md: ruch to sprężyny).
+        // Zero przejść w GtkStack: ruch to sprężyny.
         let content = gtk4::Stack::builder()
             .hexpand(true)
             .vexpand(true)
             .transition_type(gtk4::StackTransitionType::None)
             .build();
-
-        let toast_label = gtk4::Label::builder()
-            .wrap(true)
-            .max_width_chars(60)
-            .build();
-        let toast_inner = gtk4::Box::builder().css_classes(["toast"]).build();
-        toast_inner.append(&toast_label);
-        let toast_wrap = gtk4::Box::builder()
-            .css_classes(["toast-wrap"])
-            .build();
-        toast_wrap.append(&toast_inner);
-        let toast_box = gtk4::Revealer::builder()
-            .transition_type(gtk4::RevealerTransitionType::None)
-            .halign(gtk4::Align::Center)
-            .valign(gtk4::Align::End)
-            .can_target(false)
-            .child(&toast_wrap)
-            .build();
-
-        let overlay = gtk4::Overlay::new();
-        overlay.set_child(Some(&content));
-        overlay.add_overlay(&toast_box);
-
-        let root = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
-        root.append(&sidebar_shell);
-        root.append(&overlay);
-        window.set_child(Some(&root));
+        shell.body.append(&content);
+        let toast = Toast::new(&shell.overlay);
 
         let (event_tx, event_rx) = async_channel::unbounded();
         let store = Rc::new_cyclic(|this| Store {
@@ -244,15 +152,12 @@ impl Store {
             window,
             app: app.clone(),
             content,
-            nav_buttons,
-            updates_badge,
+            sidebar,
+            nav_items,
             search_entry,
-            queue_card,
-            queue_label,
-            queue_bar,
-            toast_box,
-            toast_label,
-            toast_seq: Rc::default(),
+            back_button,
+            queue,
+            toast,
             catalog: RefCell::default(),
             loading: Cell::new(true),
             popular: RefCell::default(),
@@ -265,6 +170,20 @@ impl Store {
             page: RefCell::new(Page::Home),
             watchers: RefCell::default(),
         });
+        let show = calcite::ui::button("Pokaż", Kind::Ghost);
+        let weak = store.this.clone();
+        show.connect_clicked(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.open_root(Page::Installed);
+            }
+        });
+        store.queue.add_action(&show);
+        let weak = store.this.clone();
+        more_button.connect_clicked(move |button| {
+            if let Some(this) = weak.upgrade() {
+                this.show_more(button);
+            }
+        });
         store.wire(event_rx);
         store.render();
         store.load();
@@ -273,15 +192,12 @@ impl Store {
     }
 
     fn wire(self: &Rc<Self>, events: async_channel::Receiver<Event>) {
-        let all_pages: Vec<Page> = NAV_PRIMARY
-            .iter()
-            .chain(NAV_SECONDARY.iter())
-            .map(|(_, p)| p.clone())
-            .collect();
-        for (button, page) in self.nav_buttons.iter().zip(all_pages) {
+        for (item, (_, _, page)) in self.nav_items.iter().zip(NAV) {
             let this = self.clone();
-            button.connect_clicked(move |_| this.open_root(page.clone()));
+            item.button.connect_clicked(move |_| this.open_root(page.clone()));
         }
+        let this = self.clone();
+        self.back_button.connect_clicked(move |_| this.back());
 
         let this = self.clone();
         self.search_entry.connect_search_changed(move |e| {
@@ -420,19 +336,12 @@ impl Store {
         let page = match spec {
             "home" | "odkrywaj" => Page::Home,
             "categories" | "kategorie" => Page::Categories,
-            "installed" | "zainstalowane" => Page::Installed,
+            "installed" | "zainstalowane" | "library" | "biblioteka" => Page::Installed,
             "updates" | "aktualizacje" => Page::Updates,
             "favorites" | "ulubione" => Page::Favorites,
             "files" | "pliki" => Page::Files,
-            s if s.starts_with("group:") => {
-                let g = match &s[6..] {
-                    "creative" => "creative",
-                    "work" => "work",
-                    "games" => "games",
-                    _ => "tools",
-                };
-                Page::Group(g)
-            }
+            s if s.starts_with("group:") => Page::Categories,
+            s if s.starts_with("package:") => Page::Package(s[8..].to_string()),
             s if s.starts_with("details:") => Page::Details(s[8..].to_string()),
             s if s.starts_with("search:") => {
                 self.search(&s[7..]);
@@ -441,14 +350,6 @@ impl Store {
             _ => Page::Home,
         };
         self.open_root(page);
-    }
-
-    pub fn back_label(&self) -> String {
-        self.history
-            .borrow()
-            .last()
-            .map_or("Odkrywaj", Page::back_label)
-            .to_string()
     }
 
     // --- Nawigacja ---------------------------------------------------------
@@ -504,15 +405,27 @@ impl Store {
         }
         calcite::motion::fade_in(&widget);
 
-        let selected = page.nav();
-        for (i, button) in self.nav_buttons.iter().enumerate() {
-            if selected == Some(i) {
-                button.add_css_class("current");
-            } else {
-                button.remove_css_class("current");
-            }
-        }
+        self.sidebar.select(page.nav().and_then(|i| self.nav_items.get(i)));
+        self.back_button.set_visible(!self.history.borrow().is_empty());
         self.changed();
+    }
+
+    fn show_more(self: &Rc<Self>, anchor: &gtk4::Button) {
+        let menu = calcite::menu::Menu::new(anchor);
+        let this = self.clone();
+        menu.item("list-add-symbolic", "Zainstaluj z pliku…", "", move || this.open(Page::Files));
+        let this = self.clone();
+        menu.item("view-refresh-symbolic", "Sprawdź aktualizacje", "", move || {
+            this.toast("Sprawdzam aktualizacje…");
+            this.refresh_installed(true);
+            this.refresh_packages();
+        });
+        let this = self.clone();
+        menu.item("software-update-available-symbolic", "Aktualizuj programy z plików", "", move || {
+            this.open(Page::Files);
+            this.update_external();
+        });
+        menu.popup();
     }
 
     // --- Pakiety z lpm -----------------------------------------------------
@@ -663,7 +576,7 @@ impl Store {
                 this.package_results.borrow_mut().clear();
                 this.refresh_packages();
                 let page = this.page.borrow().clone();
-                if matches!(page, Page::Search(_) | Page::Installed) {
+                if matches!(page, Page::Search(_) | Page::Installed | Page::Updates) {
                     this.render();
                 }
                 if this.tasks.borrow().is_empty() && !this.window.is_visible() {
@@ -943,16 +856,26 @@ impl Store {
 
     pub fn changed(&self) {
         let updates = self.installed.borrow().values().filter(|i| i.has_update).count();
-        self.updates_badge.set_visible(updates > 0);
-        self.updates_badge.set_text(&updates.to_string());
+        if let Some(library) = self.nav_items.get(2) {
+            library.set_badge((updates > 0).then(|| updates.to_string()).as_deref());
+        }
         {
             let tasks = self.tasks.borrow();
-            self.queue_card.set_visible(!tasks.is_empty());
+            let job = self.package_job.borrow();
             if let Some((_, first)) = tasks.first() {
                 let waiting = tasks.len() - 1;
-                let extra = if waiting > 0 { format!("  (+{waiting})") } else { String::new() };
-                self.queue_label.set_text(&format!("{}{extra}", first.title));
-                self.queue_bar.set_fraction(first.fraction);
+                let status = if waiting > 0 {
+                    format!("+{waiting}")
+                } else {
+                    format!("{}%", (first.fraction * 100.0) as u32)
+                };
+                self.queue.set(&first.title, &status, first.fraction);
+                self.queue.set_visible(true);
+            } else if let Some(job) = job.as_ref().filter(|j| j.running) {
+                self.queue.set(&job.title, "lpm", 0.0);
+                self.queue.set_visible(true);
+            } else {
+                self.queue.set_visible(false);
             }
         }
         let mut watchers = std::mem::take(&mut *self.watchers.borrow_mut());
@@ -961,15 +884,6 @@ impl Store {
     }
 
     pub fn toast(&self, message: &str) {
-        self.toast_label.set_text(message);
-        self.toast_box.set_reveal_child(true);
-        let seq = self.toast_seq.get() + 1;
-        self.toast_seq.set(seq);
-        let (current, toast) = (self.toast_seq.clone(), self.toast_box.clone());
-        glib::timeout_add_local_once(std::time::Duration::from_secs(4), move || {
-            if current.get() == seq {
-                toast.set_reveal_child(false);
-            }
-        });
+        self.toast.show(message);
     }
 }

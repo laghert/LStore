@@ -10,8 +10,6 @@ use crate::lpm;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Page {
     Home,
-    /// Grupa kategorii z paska bocznego (np. `creative`, `work`, `games`, `tools`).
-    Group(&'static str),
     /// Konkretna kategoria AppStream (`key`, `title`).
     Category(&'static str, &'static str),
     /// Wszystkie kategorie AppStream.
@@ -30,70 +28,19 @@ pub enum Page {
 }
 
 impl Page {
-    /// Indeks pozycji w pasku bocznym.
+    /// Indeks pozycji w pasku bocznym: Odkrywaj, Przeglądaj, Biblioteka.
     pub fn nav(&self) -> Option<usize> {
         match self {
             Page::Home => Some(0),
-            Page::Group("creative") => Some(1),
-            Page::Group("work") => Some(2),
-            Page::Group("games") => Some(3),
-            Page::Group("tools") => Some(4),
-            Page::Category(key, _) => group_index_for_category(key),
-            Page::Installed | Page::Files => Some(5),
-            Page::Updates => Some(6),
-            Page::Categories | Page::Search(_) | Page::All(_) | Page::Package(_) | Page::Details(_) | Page::Favorites | Page::Group(_) => None,
-        }
-    }
-
-    pub fn back_label(&self) -> &'static str {
-        match self {
-            Page::Home => "Odkrywaj",
-            Page::Group("creative") => "Twórczość",
-            Page::Group("work") => "Praca",
-            Page::Group("games") => "Gry",
-            Page::Group("tools") => "Narzędzia",
-            Page::Category(_, title) => title,
-            Page::Categories => "Kategorie",
-            Page::Search(_) => "Wyniki szukania",
-            Page::All(_) => "Wyniki szukania",
-            Page::Favorites => "Ulubione",
-            Page::Installed => "Zainstalowane",
-            Page::Updates => "Aktualizacje",
-            Page::Files => "Pliki",
-            Page::Package(_) => "Pakiet",
-            Page::Details(_) => "Wstecz",
-            Page::Group(_) => "Wstecz",
+            Page::Categories | Page::Category(..) => Some(1),
+            Page::Installed | Page::Updates | Page::Favorites | Page::Files => Some(2),
+            Page::Search(_) | Page::All(_) | Page::Package(_) | Page::Details(_) => None,
         }
     }
 }
-
-pub fn group_index_for_category(key: &str) -> Option<usize> {
-    match key {
-        "Graphics" | "AudioVideo" => Some(1),
-        "Office" | "Development" | "Education" => Some(2),
-        "Game" => Some(3),
-        "Utility" | "Network" => Some(4),
-        _ => None,
-    }
-}
-
-/// Pozycje paska bocznego w kolejności kierunku D.
-pub const NAV_PRIMARY: [(&str, Page); 5] = [
-    ("Odkrywaj", Page::Home),
-    ("Twórczość", Page::Group("creative")),
-    ("Praca", Page::Group("work")),
-    ("Gry", Page::Group("games")),
-    ("Narzędzia", Page::Group("tools")),
-];
-
-pub const NAV_SECONDARY: [(&str, Page); 2] = [
-    ("Zainstalowane", Page::Installed),
-    ("Aktualizacje", Page::Updates),
-];
 
 /// Definicja grupy kategorii w pasku bocznym.
 pub struct CategoryGroup {
-    pub id: &'static str,
     pub title: &'static str,
     pub subtitle: &'static str,
     /// `(klucz AppStream, etykieta pigułki)`
@@ -102,13 +49,11 @@ pub struct CategoryGroup {
 
 pub const GROUPS: [CategoryGroup; 4] = [
     CategoryGroup {
-        id: "creative",
         title: "Twórczość",
         subtitle: "Grafika, wideo, dźwięk i projektowanie",
         keys: &[("Graphics", "Grafika"), ("AudioVideo", "Wideo i dźwięk")],
     },
     CategoryGroup {
-        id: "work",
         title: "Praca",
         subtitle: "Biuro, programowanie i nauka",
         keys: &[
@@ -118,28 +63,15 @@ pub const GROUPS: [CategoryGroup; 4] = [
         ],
     },
     CategoryGroup {
-        id: "games",
         title: "Gry",
         subtitle: "Gry, launchery i emulatory",
         keys: &[("Game", "Gry")],
     },
     CategoryGroup {
-        id: "tools",
         title: "Narzędzia",
         subtitle: "System, sieć i codzienne narzędzia",
         keys: &[("Utility", "Narzędzia"), ("Network", "Internet")],
     },
-];
-
-pub const CATEGORIES: [(&str, &str); 8] = [
-    ("Graphics", "Grafika"),
-    ("AudioVideo", "Muzyka i wideo"),
-    ("Office", "Praca"),
-    ("Development", "Programowanie"),
-    ("Education", "Nauka"),
-    ("Game", "Gry"),
-    ("Utility", "Narzędzia"),
-    ("Network", "Internet"),
 ];
 
 pub struct Task {
