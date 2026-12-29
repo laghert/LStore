@@ -1,54 +1,30 @@
-//! Wspólne klocki pakietów `lpm` (monogram, etykieta źródła, dziennik pracy) oraz strona pakietu.
+//! Pakiety `lpm`: wybór źródła, podgląd polecenia, dziennik pracy i strona pakietu.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
+use calcite::segmented::{Item as Segment, Segmented};
+use calcite::ui::{Kind, monogram};
 use gtk4::prelude::*;
 
-use super::widgets::{label, line, paragraph, scrolled, source_badge};
+use super::widgets::{column, label, line, paragraph, scrolled};
 use super::{Store, background};
 use crate::external;
 use crate::lpm;
 
-#[allow(dead_code)]
-pub fn badge(source: &str) -> gtk4::Label {
-    source_badge(source)
-}
-
-/// Kolorowa litera zamiast ikony, której pakiety nie mają.
-pub fn monogram(name: &str, class: &str) -> gtk4::Label {
-    let letter = name
-        .chars()
-        .next()
-        .unwrap_or('?')
-        .to_uppercase()
-        .to_string();
-    let tint = name
-        .bytes()
-        .fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b.into()))
-        % 6;
-    let lbl = gtk4::Label::new(Some(&letter));
-    lbl.add_css_class("monogram");
-    lbl.add_css_class(&format!("tint-{tint}"));
-    lbl.add_css_class(class);
-    lbl.set_halign(gtk4::Align::Center);
-    lbl.set_valign(gtk4::Align::Center);
-    lbl
-}
-
 fn note(text: &str) -> gtk4::Label {
-    let n = paragraph(text, "dim");
+    let n = paragraph(text, "cl-dim");
     n.set_selectable(false);
     n
 }
 
 /// Dziennik trwającej albo ostatniej pracy `lpm`.
 pub fn job_panel(store: &Rc<Store>, key: &str) -> gtk4::Box {
-    let title = line("", "name");
+    let title = line("", "cl-name");
     let spinner = gtk4::Spinner::new();
     let cancel = gtk4::Button::builder()
         .label("Przerwij")
-        .css_classes(["pill"])
+        .css_classes(["cl-btn"])
         .valign(gtk4::Align::Center)
         .build();
     let this = store.clone();
@@ -57,11 +33,11 @@ pub fn job_panel(store: &Rc<Store>, key: &str) -> gtk4::Box {
     top.append(&spinner);
     top.append(&title);
     top.append(&cancel);
-    let log = paragraph("", "log");
+    let log = paragraph("", "cl-mono");
     let panel = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(8)
-        .css_classes(["info-card"])
+        .css_classes(["cl-card"])
         .visible(false)
         .build();
     panel.append(&top);
@@ -87,188 +63,154 @@ pub fn job_panel(store: &Rc<Store>, key: &str) -> gtk4::Box {
     panel
 }
 
-/// Strona jednego pakietu: wybór źródła, podgląd polecenia i instalacja/usuwanie.
+pub fn source_title(source: &str) -> &str {
+    match source {
+        "system" => "System",
+        "aur" => "AUR",
+        "pacman" => "Pacman",
+        "snap" => "Snap",
+        "apt" => "apt",
+        "dnf" => "dnf",
+        other => other,
+    }
+}
+
+/// Wybrany wariant pakietu: przycisk do nagłówka i karta z poleceniem.
+pub struct VariantView {
+    pub action: gtk4::Button,
+    pub card: gtk4::Box,
+    show: Rc<dyn Fn(usize)>,
+}
+
+impl VariantView {
+    pub fn new(store: &Rc<Store>, package: Rc<lpm::Package>) -> Self {
+        let facts = note("");
+        let reason = paragraph("", "cl-warning");
+        let command = paragraph("", "cl-mono");
+        let card = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .spacing(8)
+            .css_classes(["cl-card"])
+            .build();
+        card.append(&label("Co zostanie uruchomione", "cl-section"));
+        card.append(&facts);
+        card.append(&command);
+        card.append(&reason);
+
+        let action = calcite::ui::button("", Kind::Primary);
+        action.add_css_class("big");
+        let selected = Rc::new(Cell::new(package.preferred()));
+        let show: Rc<dyn Fn(usize)> = {
+            let (action, package, selected) = (action.clone(), package.clone(), selected.clone());
+            Rc::new(move |index: usize| {
+                selected.set(index);
+                let v = &package.variants[index];
+                let version = if v.version.is_empty() { "—" } else { &v.version };
+                let size = if v.size_mb == 0 { String::new() } else { format!("  ·  {} MB", v.size_mb) };
+                facts.set_text(&format!("{}  ·  {}  ·  wersja {version}{size}", source_title(&v.source), v.id));
+                if v.source == "aur" && !v.installed && external::missing(external::Kind::Aur).is_none() {
+                    action.set_label("Zainstaluj (AUR)");
+                    action.set_sensitive(true);
+                    reason.set_text("AUR to skrypty od użytkowników. Instaluje się w kontenerze Archa.");
+                    reason.set_visible(true);
+                    command.set_text(&format!("$ lpm aur {}", v.id));
+                    command.set_visible(true);
+                    return;
+                }
+                action.set_label(if v.installed { "Usuń" } else { "Zainstaluj" });
+                action.set_sensitive(v.why_not.is_none());
+                reason.set_text(v.why_not.as_deref().unwrap_or(""));
+                reason.set_visible(v.why_not.is_some());
+                command.set_text("");
+                command.set_visible(v.why_not.is_none());
+                if v.why_not.is_some() {
+                    return;
+                }
+                let (remove, source, id) = (v.installed, v.source.clone(), v.id.clone());
+                let (weak, selected) = (command.downgrade(), selected.clone());
+                background(
+                    move || lpm::plan(remove, &source, &id),
+                    move |plan| {
+                        let Some(command) = weak.upgrade().filter(|_| selected.get() == index) else {
+                            return;
+                        };
+                        match plan {
+                            Ok(plan) => command.set_text(&format!("$ {}", plan.commands.join("\n$ "))),
+                            Err(e) => command.set_text(&e),
+                        }
+                    },
+                );
+            })
+        };
+        show(selected.get());
+        {
+            let (this, selected) = (store.clone(), selected.clone());
+            action.connect_clicked(move |_| {
+                let v = &package.variants[selected.get()];
+                if v.source == "aur" && !v.installed && external::missing(external::Kind::Aur).is_none() {
+                    this.install_aur(&v.id, &package.name);
+                } else {
+                    this.change_package(v.installed, &v.source, &v.id, &package.name);
+                }
+            });
+        }
+        Self { action, card, show }
+    }
+
+    pub fn show(&self, index: usize) {
+        (self.show)(index);
+    }
+}
+
+/// Przełącznik źródeł pod nagłówkiem.
+pub fn source_picker(names: &[String], selected: usize, pick: impl Fn(usize) + 'static) -> gtk4::Box {
+    let row = gtk4::Box::builder().spacing(12).build();
+    let caption = label("Źródło", "cl-dim");
+    caption.set_valign(gtk4::Align::Center);
+    row.append(&caption);
+    let bar = Segmented::new(32, 13.0);
+    bar.set_items(names.iter().map(|n| Segment { label: n.clone(), tooltip: String::new() }).collect(), selected);
+    row.append(&bar);
+    let weak = bar.downgrade();
+    bar.connect_picked(move |i| {
+        if let Some(bar) = weak.upgrade() {
+            bar.select(i);
+        }
+        pick(i);
+    });
+    row
+}
+
+/// Strona programu spoza Flathuba: ten sam układ, co strona aplikacji.
 pub fn details(store: &Rc<Store>, name: &str) -> gtk4::Widget {
-    let page = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Vertical)
-        .spacing(18)
-        .css_classes(["page"])
-        .build();
-
-    let back = gtk4::Button::builder()
-        .css_classes(["link"])
-        .halign(gtk4::Align::Start)
-        .build();
-    let back_inner = gtk4::Box::builder().spacing(6).build();
-    back_inner.append(&gtk4::Image::from_icon_name("go-previous-symbolic"));
-    back_inner.append(&gtk4::Label::new(Some(&store.back_label())));
-    back.set_child(Some(&back_inner));
-    let this = store.clone();
-    back.connect_clicked(move |_| this.back());
-    page.append(&back);
-
+    let page = column();
     let Some(package) = store.package(name) else {
         page.append(&note("Tego pakietu nie ma już w wynikach. Wyszukaj go jeszcze raz."));
         return scrolled(&page).upcast();
     };
-
-    let split = gtk4::Box::builder().spacing(24).hexpand(true).build();
-
-    let left = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Vertical)
-        .spacing(18)
-        .hexpand(true)
-        .build();
+    let package = Rc::new(package);
+    let view = Rc::new(VariantView::new(store, package.clone()));
 
     let header = gtk4::Box::builder().spacing(20).build();
-    header.append(&monogram(&package.name, "large"));
+    header.append(&monogram(&package.name, 96));
     let text = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(6)
         .valign(gtk4::Align::Center)
         .hexpand(true)
         .build();
-    text.append(&line(&package.name, "app-title"));
-    text.append(&line(&package.summary, "dim"));
+    text.append(&line(&package.name, "cl-title"));
+    text.append(&line(&package.summary, "cl-body"));
     header.append(&text);
-    left.append(&header);
+    header.append(&view.action);
+    page.append(&header);
 
-    let chips = gtk4::Box::builder().spacing(8).build();
-    left.append(&chips);
-
-    let facts = note("");
-    let reason = paragraph("", "warning");
-    let command = paragraph("", "command");
-    let card = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Vertical)
-        .spacing(8)
-        .css_classes(["info-card"])
-        .build();
-    card.append(&label("Polecenie", "section-title"));
-    card.append(&facts);
-    card.append(&command);
-    card.append(&reason);
-    left.append(&card);
-    left.append(&job_panel(store, &package.name));
-
-    let right = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Vertical)
-        .spacing(12)
-        .width_request(288)
-        .valign(gtk4::Align::Start)
-        .css_classes(["side-panel"])
-        .build();
-    let action = gtk4::Button::builder()
-        .css_classes(["pill", "primary", "big"])
-        .hexpand(true)
-        .build();
-    right.append(&action);
-
-    let source_row = gtk4::Box::builder().spacing(12).css_classes(["panel-row"]).build();
-    source_row.append(&label("Źródło", "dim"));
-    let source_val = label("", "name");
-    source_val.set_xalign(1.0);
-    source_val.set_hexpand(true);
-    source_row.append(&source_val);
-    right.append(&source_row);
-
-    let version_row = gtk4::Box::builder().spacing(12).css_classes(["panel-row"]).build();
-    version_row.append(&label("Wersja", "dim"));
-    let version_val = label("", "name");
-    version_val.set_xalign(1.0);
-    version_val.set_hexpand(true);
-    version_row.append(&version_val);
-    right.append(&version_row);
-
-    let selected = Rc::new(Cell::new(package.preferred()));
-    let package = Rc::new(package);
-    let show: Rc<dyn Fn()> = {
-        let (action, facts, reason, command) =
-            (action.clone(), facts.clone(), reason.clone(), command.clone());
-        let (source_val, version_val) = (source_val.clone(), version_val.clone());
-        let (package, selected) = (package.clone(), selected.clone());
-        Rc::new(move || {
-            let v = &package.variants[selected.get()];
-            source_val.set_text(&v.source);
-            version_val.set_text(if v.version.is_empty() { "—" } else { &v.version });
-            let size = if v.size_mb == 0 {
-                String::new()
-            } else {
-                format!("  ·  {} MB", v.size_mb)
-            };
-            facts.set_text(&format!("{}  ·  wersja {}{size}", v.id, v.version));
-            if v.source == "aur" && !v.installed && external::missing(external::Kind::Aur).is_none() {
-                action.set_label("Zainstaluj (AUR)");
-                action.set_sensitive(true);
-                reason.set_text("AUR to skrypty od użytkowników. Instaluje się w kontenerze Archa.");
-                reason.set_visible(true);
-                command.set_text(&format!("$ lpm aur {}", v.id));
-                command.set_visible(true);
-                return;
-            }
-            action.set_label(if v.installed { "Usuń" } else { "Zainstaluj" });
-            action.set_sensitive(v.why_not.is_none());
-            reason.set_text(v.why_not.as_deref().unwrap_or(""));
-            reason.set_visible(v.why_not.is_some());
-            command.set_text("");
-            command.set_visible(v.why_not.is_none());
-            if v.why_not.is_some() {
-                return;
-            }
-            let (remove, source, id) = (v.installed, v.source.clone(), v.id.clone());
-            let (weak, selected, index) = (command.downgrade(), selected.clone(), selected.get());
-            background(
-                move || lpm::plan(remove, &source, &id),
-                move |plan| {
-                    let Some(command) = weak.upgrade().filter(|_| selected.get() == index) else {
-                        return;
-                    };
-                    match plan {
-                        Ok(plan) => command.set_text(&format!("$ {}", plan.commands.join("\n$ "))),
-                        Err(e) => command.set_text(&e),
-                    }
-                },
-            );
-        })
-    };
-
-    let mut group: Option<gtk4::ToggleButton> = None;
-    for (i, variant) in package.variants.iter().enumerate() {
-        let chip = gtk4::ToggleButton::builder()
-            .label(&variant.source)
-            .css_classes(["chip"])
-            .build();
-        match &group {
-            Some(first) => chip.set_group(Some(first)),
-            None => group = Some(chip.clone()),
-        }
-        chip.set_active(i == selected.get());
-        let (selected, show) = (selected.clone(), show.clone());
-        chip.connect_toggled(move |c| {
-            if c.is_active() {
-                selected.set(i);
-                show();
-            }
-        });
-        chips.append(&chip);
-    }
-    show();
-
-    {
-        let (this, package, selected) = (store.clone(), package.clone(), selected.clone());
-        action.connect_clicked(move |_| {
-            let v = &package.variants[selected.get()];
-            if v.source == "aur" && !v.installed && external::missing(external::Kind::Aur).is_none() {
-                this.install_aur(&v.id, &package.name);
-            } else {
-                this.change_package(v.installed, &v.source, &v.id, &package.name);
-            }
-        });
-    }
-
-    split.append(&left);
-    split.append(&right);
-    page.append(&split);
+    let names: Vec<String> = package.variants.iter().map(|v| source_title(&v.source).to_string()).collect();
+    let chosen = view.clone();
+    page.append(&source_picker(&names, package.preferred(), move |i| chosen.show(i)));
+    page.append(&view.card);
+    page.append(&job_panel(store, &package.name));
+    page.append(&note("Pakiet spoza Flathuba nie działa w piaskownicy: ma takie same prawa jak reszta systemu."));
 
     scrolled(&page).upcast()
 }

@@ -6,8 +6,10 @@ use std::rc::Rc;
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
 
-use super::packages::{badge, job_panel, monogram};
-use super::widgets::{label, line, paragraph};
+use calcite::ui::monogram;
+
+use super::packages::job_panel;
+use super::widgets::{label, line, paragraph, source_badge as badge};
 use super::Store;
 use crate::external::{self, KINDS};
 
@@ -41,18 +43,18 @@ fn kind_row(store: &Rc<Store>, kind: external::Kind) -> gtk4::Widget {
         .hexpand(true)
         .valign(gtk4::Align::Center)
         .build();
-    text.append(&line(kind.title(), "name"));
+    text.append(&line(kind.title(), "cl-name"));
     let missing = external::missing(kind);
     let detail = missing.map_or_else(|| kind.how().to_string(), |why| format!("{} · {why}", kind.how()));
-    text.append(&line(&detail, if missing.is_some() { "warning" } else { "dim" }));
-    let row = gtk4::Box::builder().spacing(12).css_classes(["list-row", "package-installed"]).build();
+    text.append(&line(&detail, if missing.is_some() { "cl-warning" } else { "cl-dim" }));
+    let row = gtk4::Box::builder().spacing(12).css_classes(["cl-card"]).build();
     row.append(&text);
     if let (Some(name), None) = (kind.setup_name(), missing) {
         let prepare = gtk4::Button::builder()
             .label("Przygotuj")
             .tooltip_text("Tworzy środowisko z góry, żeby pierwsza instalacja była szybka")
             .valign(gtk4::Align::Center)
-            .css_classes(["chip"])
+            .css_classes(["cl-btn"])
             .build();
         let this = store.clone();
         prepare.connect_clicked(move |_| this.setup_external(name));
@@ -62,20 +64,20 @@ fn kind_row(store: &Rc<Store>, kind: external::Kind) -> gtk4::Widget {
 }
 
 fn record_row(store: &Rc<Store>, record: &external::Record) -> gtk4::Widget {
-    let row = gtk4::Box::builder().spacing(14).css_classes(["list-row", "package-installed"]).build();
-    row.append(&monogram(&record.name, "small"));
-    row.append(&line(&record.name, "name"));
+    let row = gtk4::Box::builder().spacing(14).css_classes(["cl-card"]).build();
+    row.append(&monogram(&record.name, 40));
+    row.append(&line(&record.name, "cl-name"));
     row.append(&badge(&record.kind));
     let remove = gtk4::Button::builder()
         .icon_name("user-trash-symbolic")
         .tooltip_text("Odinstaluj")
         .valign(gtk4::Align::Center)
-        .css_classes(["icon-button"])
+        .css_classes(["cl-icon"])
         .build();
     let (this, owned) = (store.clone(), record.clone());
     remove.connect_clicked(move |_| this.remove_file_app(&owned));
     row.append(&remove);
-    let open = gtk4::Button::builder().label("Otwórz").valign(gtk4::Align::Center).css_classes(["pill"]).build();
+    let open = gtk4::Button::builder().label("Otwórz").valign(gtk4::Align::Center).css_classes(["cl-btn"]).build();
     let (this, owned) = (store.clone(), record.clone());
     open.connect_clicked(move |_| {
         if let Err(e) = external::launch(&owned) {
@@ -104,7 +106,7 @@ pub fn installed_section(store: &Rc<Store>) -> gtk4::Box {
         let Some(store) = s.this.upgrade() else { return false };
         let records = external::installed();
         if !records.is_empty() {
-            out.append(&label("Zainstalowane z plików", "heading"));
+            out.append(&label("Zainstalowane z plików", "cl-section"));
             for record in &records {
                 out.append(&record_row(&store, record));
             }
@@ -120,7 +122,10 @@ pub fn page(store: &Rc<Store>) -> gtk4::Widget {
     let page = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(18)
-        .css_classes(["page"])
+        .margin_start(24)
+        .margin_end(24)
+        .margin_top(12)
+        .margin_bottom(24)
         .build();
 
     let zone = gtk4::Box::builder()
@@ -128,16 +133,16 @@ pub fn page(store: &Rc<Store>) -> gtk4::Widget {
         .spacing(10)
         .css_classes(["drop-zone"])
         .build();
-    let title = label("Upuść tu plik", "banner-title");
+    let title = label("Upuść tu plik", "cl-heading");
     title.set_halign(gtk4::Align::Center);
     zone.append(&title);
-    let hint = label(".AppImage, .deb, .rpm, pakiet Archa, .exe, .msi albo .flatpakref", "banner-text");
+    let hint = label(".AppImage, .deb, .rpm, pakiet Archa, .exe, .msi albo .flatpakref", "cl-body");
     hint.set_halign(gtk4::Align::Center);
     zone.append(&hint);
     let pick = gtk4::Button::builder()
         .label("Wybierz plik…")
         .halign(gtk4::Align::Center)
-        .css_classes(["pill", "primary", "big"])
+        .css_classes(["cl-btn", "primary", "big"])
         .build();
     let this = store.clone();
     pick.connect_clicked(move |_| choose(&this));
@@ -147,13 +152,13 @@ pub fn page(store: &Rc<Store>) -> gtk4::Widget {
     page.append(&job_panel(store, JOB));
     page.append(&installed_section(store));
 
-    page.append(&label("Jakie pliki zainstaluję", "heading"));
+    page.append(&label("Jakie pliki zainstaluję", "cl-section"));
     for kind in KINDS {
         page.append(&kind_row(store, kind));
     }
     let note = paragraph(
         "Kontener nie jest piaskownicą: program widzi Twój katalog domowy. Sterowniki i usługi systemowe w nim nie zadziałają.",
-        "dim",
+        "cl-dim",
     );
     note.set_selectable(false);
     page.append(&note);
@@ -161,7 +166,7 @@ pub fn page(store: &Rc<Store>) -> gtk4::Widget {
     let update = gtk4::Button::builder()
         .label("Aktualizuj programy i kontenery")
         .halign(gtk4::Align::Start)
-        .css_classes(["pill"])
+        .css_classes(["cl-btn"])
         .build();
     let this = store.clone();
     update.connect_clicked(move |_| this.update_external());

@@ -1,13 +1,14 @@
-//! Strona „Odkrywaj” (kierunek D): nagłówek, dwie karty polecanych (3:2),
-//! ponumerowana lista w dwóch kolumnach.
+//! Strona „Odkrywaj”: dwie karty polecanych i popularne aplikacje z filtrem.
 
 use std::rc::Rc;
 
+use calcite::segmented::{Item as Segment, Segmented};
 use gtk4::glib;
 use gtk4::prelude::*;
 
-use super::widgets::{action_button, clickable_card, column, icon, label, line, offline_banner, ranked_row, scrolled};
-use super::{Page, Store};
+use super::state::GROUPS;
+use super::widgets::{action_button, clear, clickable_card, column, icon, label, line, offline_banner, ranked_row, scrolled};
+use super::Store;
 use crate::catalog::{App, Catalog};
 
 const PICKS: [(&str, &str, &str); 8] = [
@@ -22,53 +23,42 @@ const PICKS: [(&str, &str, &str); 8] = [
 ];
 
 const STAPLES: [&str; 12] = [
+    "org.mozilla.firefox",
+    "org.gimp.GIMP",
+    "org.videolan.VLC",
+    "org.libreoffice.LibreOffice",
+    "com.obsproject.Studio",
+    "org.inkscape.Inkscape",
+    "org.telegram.desktop",
     "org.kde.krita",
     "org.blender.Blender",
     "org.kde.kdenlive",
-    "com.obsproject.Studio",
-    "org.inkscape.Inkscape",
     "org.audacityteam.Audacity",
-    "org.gimp.GIMP",
-    "org.videolan.VLC",
-    "org.mozilla.firefox",
-    "org.libreoffice.LibreOffice",
     "com.discordapp.Discord",
-    "org.telegram.desktop",
 ];
 
-fn hero_card(store: &Rc<Store>, app: &App, kicker: &str, headline: &str, color_class: &str) -> gtk4::Box {
-    let top = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Vertical)
-        .spacing(8)
-        .vexpand(true)
-        .build();
-    top.append(&label(kicker, "hero-kicker"));
-    let title = label(headline, "hero-title");
-    title.set_wrap(true);
-    title.set_max_width_chars(24);
-    top.append(&title);
-
-    let bottom = gtk4::Box::builder()
-        .spacing(12)
-        .valign(gtk4::Align::End)
-        .build();
-    bottom.append(&icon(Some(app), 48));
-    let app_name = line(&app.name, "hero-app-name");
-    app_name.set_valign(gtk4::Align::Center);
-    bottom.append(&app_name);
-
-    let btn = action_button(store, &app.id);
-    btn.add_css_class("on-hero");
-    btn.remove_css_class("primary");
-    bottom.append(&btn);
-
+fn hero_card(store: &Rc<Store>, app: &App, kicker: &str, headline: &str, color: &str) -> gtk4::Box {
     let card = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(20)
-        .css_classes(["hero-card", color_class])
+        .spacing(8)
+        .height_request(200)
         .hexpand(true)
+        .css_classes(["hero", color])
         .build();
-    card.append(&top);
+    card.append(&label(kicker, "hero-kicker"));
+    let title = label(headline, "cl-title");
+    title.set_wrap(true);
+    title.set_max_width_chars(20);
+    title.set_vexpand(true);
+    title.set_valign(gtk4::Align::Start);
+    card.append(&title);
+    let bottom = gtk4::Box::builder().spacing(10).build();
+    bottom.append(&icon(Some(app), 40));
+    bottom.append(&line(&app.name, "cl-name"));
+    let button = action_button(store, &app.id);
+    button.add_css_class("on-hero");
+    button.remove_css_class("primary");
+    bottom.append(&button);
     card.append(&bottom);
     clickable_card(&card, store, &app.id);
     card
@@ -80,30 +70,16 @@ fn featured_pair(store: &Rc<Store>, catalog: &Catalog) -> Option<gtk4::Widget> {
         .iter()
         .filter_map(|(id, kicker, headline)| catalog.get(id).map(|a| (a, *kicker, *headline)))
         .collect();
-
     let (first, second) = if available.len() >= 2 {
         let start = week * 2 % available.len();
-        (
-            available[start],
-            available[(start + 1) % available.len()],
-        )
+        (available[start], available[(start + 1) % available.len()])
     } else {
-        let mut fallback: Vec<&App> = catalog.apps.iter().take(2).collect();
-        if fallback.len() < 2 {
-            return None;
-        }
-        let b = fallback.pop()?;
-        let a = fallback.pop()?;
+        let [a, b, ..] = catalog.apps.as_slice() else { return None };
         ((a, "Wybór tygodnia", a.summary.as_str()), (b, "Na początek", b.summary.as_str()))
     };
-
-    let row = gtk4::Grid::builder()
-        .column_spacing(14)
-        .column_homogeneous(true)
-        .build();
-    let left = hero_card(store, first.0, first.1, first.2, "hero-cat-0");
-    let right = hero_card(store, second.0, second.1, second.2, "hero-cat-1");
-    // Układ magazynowy 3:2 (5 kolumn siatki).
+    let row = gtk4::Grid::builder().column_spacing(12).column_homogeneous(true).build();
+    let left = hero_card(store, first.0, first.1, first.2, "hero-0");
+    let right = hero_card(store, second.0, second.1, second.2, "hero-1");
     row.attach(&left, 0, 0, 3, 1);
     row.attach(&right, 3, 0, 2, 1);
     calcite::motion::fade_in_after(&left, 0.0);
@@ -111,55 +87,73 @@ fn featured_pair(store: &Rc<Store>, catalog: &Catalog) -> Option<gtk4::Widget> {
     Some(row.upcast())
 }
 
-pub fn build(store: &Rc<Store>, catalog: &Catalog) -> gtk4::Widget {
-    let page = column();
-    page.append(&label("Odkrywaj", "page-title"));
+/// Do dziesięciu aplikacji od najpopularniejszych, opcjonalnie z jednej grupy.
+fn popular<'a>(store: &Store, catalog: &'a Catalog, keys: Option<&[(&str, &str)]>) -> Vec<&'a App> {
+    let rank = store.rank();
+    let fits = |a: &App| keys.is_none_or(|k| a.categories.iter().any(|c| k.iter().any(|(key, _)| key == c)));
+    let mut ranked: Vec<(usize, &App)> = catalog
+        .apps
+        .iter()
+        .filter(|a| fits(a))
+        .map(|a| (rank(&a.id), a))
+        .filter(|(r, _)| *r != usize::MAX)
+        .collect();
+    if ranked.is_empty() {
+        ranked = STAPLES.iter().filter_map(|id| catalog.get(id)).filter(|a| fits(a)).enumerate().collect();
+    }
+    if ranked.is_empty() {
+        ranked = catalog.apps.iter().filter(|a| fits(a)).take(10).enumerate().collect();
+    }
+    ranked.sort_by_key(|p| p.0);
+    ranked.into_iter().take(10).map(|p| p.1).collect()
+}
 
+pub fn build(store: &Rc<Store>, catalog: &Rc<Catalog>) -> gtk4::Widget {
+    let page = column();
+    page.append(&label("Odkrywaj", "cl-title"));
     if store.offline.get() {
         page.append(&offline_banner());
     }
-
     if let Some(pair) = featured_pair(store, catalog) {
         page.append(&pair);
     }
 
-    let rank = store.rank();
-    let mut popular: Vec<(usize, &App)> = catalog
-        .apps
-        .iter()
-        .map(|a| (rank(&a.id), a))
-        .filter(|(r, _)| *r != usize::MAX)
-        .collect();
-    let heading = if popular.is_empty() {
-        popular = STAPLES
-            .iter()
-            .filter_map(|id| catalog.get(id))
-            .enumerate()
-            .collect();
-        if popular.is_empty() {
-            popular = catalog.apps.iter().take(12).enumerate().collect();
-        }
-        "Często wybierane"
-    } else {
-        popular.sort_by_key(|p| p.0);
-        "Często wybierane"
+    let head = super::widgets::section("Popularne");
+    let filter = Segmented::new(32, 13.0);
+    let mut names = vec!["Wszystkie"];
+    names.extend(GROUPS.iter().map(|g| g.title));
+    filter.set_items(names.iter().map(|n| Segment { label: n.to_string(), tooltip: String::new() }).collect(), 0);
+    head.append(&filter);
+    page.append(&head);
+
+    let list = gtk4::Grid::builder().column_spacing(24).column_homogeneous(true).build();
+    let holder = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    holder.append(&list);
+    page.append(&holder);
+
+    let fill: Rc<dyn Fn(usize)> = {
+        let (store, catalog, holder) = (store.clone(), catalog.clone(), holder.clone());
+        Rc::new(move |pick: usize| {
+            clear(&holder);
+            let keys = pick.checked_sub(1).and_then(|i| GROUPS.get(i)).map(|g| g.keys);
+            let grid = gtk4::Grid::builder().column_spacing(24).column_homogeneous(true).build();
+            for (i, app) in popular(&store, &catalog, keys).into_iter().enumerate() {
+                grid.attach(&ranked_row(&store, app, None), (i % 2) as i32, (i / 2) as i32, 1, 1);
+            }
+            holder.append(&grid);
+        })
     };
-
-    let top: Vec<&App> = popular.iter().take(10).map(|p| p.1).collect();
-    if !top.is_empty() {
-        page.append(&label(heading, "heading"));
-        let grid = gtk4::Grid::builder()
-            .column_spacing(28)
-            .row_spacing(0)
-            .column_homogeneous(true)
-            .build();
-        for (i, app) in top.iter().enumerate() {
-            grid.attach(&ranked_row(store, app, Some(i + 1)), (i % 2) as i32, (i / 2) as i32, 1, 1);
+    fill(0);
+    let bar = filter.downgrade();
+    filter.connect_picked(move |i| {
+        if let Some(bar) = bar.upgrade() {
+            bar.select(i);
         }
-        page.append(&grid);
-    }
+        fill(i);
+    });
 
-    // Ostatnio zaktualizowane aplikacje z katalogu.
+    // Świeże wydania spoza listy popularnych.
+    let top = popular(store, catalog, None);
     let mut fresh: Vec<&App> = catalog
         .apps
         .iter()
@@ -168,23 +162,9 @@ pub fn build(store: &Rc<Store>, catalog: &Catalog) -> gtk4::Widget {
     fresh.sort_by_key(|a| std::cmp::Reverse(a.updated));
     fresh.truncate(6);
     if !fresh.is_empty() {
-        let header = gtk4::Box::builder().spacing(12).build();
-        header.append(&line("Nowości i aktualizacje w katalogu", "heading"));
-        let all_cats = gtk4::Button::builder()
-            .label("Wszystkie kategorie")
-            .css_classes(["link"])
-            .build();
-        let this = store.clone();
-        all_cats.connect_clicked(move |_| this.open(Page::Categories));
-        header.append(&all_cats);
-        page.append(&header);
-
-        let grid = gtk4::Grid::builder()
-            .column_spacing(28)
-            .row_spacing(0)
-            .column_homogeneous(true)
-            .build();
-        for (i, app) in fresh.iter().enumerate() {
+        page.append(&label("Świeże wydania", "cl-section"));
+        let grid = gtk4::Grid::builder().column_spacing(24).column_homogeneous(true).build();
+        for (i, app) in fresh.into_iter().enumerate() {
             grid.attach(&ranked_row(store, app, None), (i % 2) as i32, (i / 2) as i32, 1, 1);
         }
         page.append(&grid);

@@ -30,7 +30,7 @@ pub fn build(store: &Rc<Store>, page: &Page) -> gtk4::Widget {
             .halign(gtk4::Align::Center)
             .build();
         wrap.append(&spinner);
-        wrap.append(&super::widgets::label("Wczytywanie katalogu aplikacji…", "dim"));
+        wrap.append(&super::widgets::label("Wczytywanie katalogu aplikacji…", "cl-dim"));
         return wrap.upcast();
     }
 
@@ -46,7 +46,6 @@ pub fn build(store: &Rc<Store>, page: &Page) -> gtk4::Widget {
 
     match page {
         Page::Home => home::build(store, &catalog),
-        Page::Group(group_id) => categories::build_group(store, catalog, group_id),
         Page::Categories => categories::build_all_categories(store, &catalog),
         Page::Category(key, title) => {
             let ids = categories::indices_to_ids(&catalog, catalog.in_category(key, &store.rank()));
@@ -66,9 +65,8 @@ pub fn build(store: &Rc<Store>, page: &Page) -> gtk4::Widget {
             let ids = categories::indices_to_ids(&catalog, catalog.search(query, &store.rank()));
             categories::app_grid(store, &format!("Aplikacje dla „{query}”"), ids, false)
         }
-        Page::Favorites => categories::build_favorites(store, &catalog),
-        Page::Installed => installed::build_installed(store, catalog),
-        Page::Updates => installed::build_updates(store, &catalog),
+        Page::Favorites => installed::build(store, catalog, 3),
+        Page::Installed | Page::Updates => installed::build(store, catalog, 0),
         Page::Details(id) => match catalog.get(id) {
             Some(app) => details::build(store, &catalog, app),
             None => status_view("dialog-question-symbolic", "Nie ma takiej aplikacji", id).upcast(),

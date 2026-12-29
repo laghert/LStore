@@ -6,16 +6,17 @@ use std::rc::Rc;
 
 use gtk4::prelude::*;
 
-use super::packages::monogram;
+use calcite::segmented::{Item as Segment, Segmented};
+use calcite::ui::{Kind, monogram};
 use super::widgets::{
-    action_button, clear, column, icon, label, line, offline_banner, scrolled, source_badge, status_view,
+    action_button, clear, column, group, icon, label, line, offline_banner, scrolled, source_badge, status_view,
 };
 use super::{Page, Store};
 use crate::catalog::{App, Catalog};
 use crate::lpm::Package;
 
 const FILTERS: [(&str, &str); 6] = [
-    ("", "Wszystkie"),
+    ("", "Wszystkie źródła"),
     ("flathub", "Flathub"),
     ("system", "System"),
     ("pacman", "Pacman"),
@@ -23,11 +24,10 @@ const FILTERS: [(&str, &str); 6] = [
     ("snap", "Snap"),
 ];
 
-fn flatpak_row(store: &Rc<Store>, app: &App, last: bool) -> gtk4::Box {
+fn flatpak_row(store: &Rc<Store>, app: &App) -> gtk4::Box {
     let row = gtk4::Box::builder()
         .spacing(14)
-        .css_classes([if last { "list-item-last" } else { "list-item" }])
-        .build();
+                .build();
     row.append(&icon(Some(app), 48));
 
     let text = gtk4::Box::builder()
@@ -37,7 +37,7 @@ fn flatpak_row(store: &Rc<Store>, app: &App, last: bool) -> gtk4::Box {
         .hexpand(true)
         .build();
     let title_row = gtk4::Box::builder().spacing(8).build();
-    let name = label(&app.name, "name");
+    let name = label(&app.name, "cl-name");
     name.set_valign(gtk4::Align::Center);
     title_row.append(&name);
     let remote = if app.remote.is_empty() { "Flathub" } else { &app.remote };
@@ -48,12 +48,12 @@ fn flatpak_row(store: &Rc<Store>, app: &App, last: bool) -> gtk4::Box {
     if !app.release_version.is_empty() {
         meta = format!("{meta} · {}", app.release_version);
     }
-    text.append(&line(&meta, "dim"));
+    text.append(&line(&meta, "cl-dim"));
 
     let open = gtk4::Button::builder()
         .child(&text)
         .hexpand(true)
-        .css_classes(["row-open"])
+        .css_classes(["cl-flat"])
         .build();
     let (this, id) = (store.clone(), app.id.clone());
     open.connect_clicked(move |_| this.open(Page::Details(id.clone())));
@@ -64,12 +64,11 @@ fn flatpak_row(store: &Rc<Store>, app: &App, last: bool) -> gtk4::Box {
     row
 }
 
-fn lpm_row(store: &Rc<Store>, pkg: &Package, last: bool) -> gtk4::Box {
+fn lpm_row(store: &Rc<Store>, pkg: &Package) -> gtk4::Box {
     let row = gtk4::Box::builder()
         .spacing(14)
-        .css_classes([if last { "list-item-last" } else { "list-item" }])
-        .build();
-    row.append(&monogram(&pkg.name, "small"));
+                .build();
+    row.append(&monogram(&pkg.name, 40));
 
     let text = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
@@ -78,34 +77,30 @@ fn lpm_row(store: &Rc<Store>, pkg: &Package, last: bool) -> gtk4::Box {
         .hexpand(true)
         .build();
     let title_row = gtk4::Box::builder().spacing(8).build();
-    let name = label(&pkg.name, "name");
+    let name = label(&pkg.name, "cl-name");
     name.set_valign(gtk4::Align::Center);
     title_row.append(&name);
     for v in &pkg.variants {
         title_row.append(&source_badge(&v.source));
     }
     text.append(&title_row);
-    text.append(&line(&pkg.summary, "dim"));
+    text.append(&line(&pkg.summary, "cl-dim"));
 
     let open = gtk4::Button::builder()
         .child(&text)
         .hexpand(true)
-        .css_classes(["row-open"])
+        .css_classes(["cl-flat"])
         .build();
     let (this, name) = (store.clone(), pkg.name.clone());
     open.connect_clicked(move |_| this.open(Page::Package(name.clone())));
     row.append(&open);
 
     if pkg.variants.iter().any(|v| v.installed) {
-        let done = label("Zainstalowany", "ok-text");
+        let done = label("Zainstalowany", "cl-ok");
         done.set_valign(gtk4::Align::Center);
         row.append(&done);
     } else {
-        let details = gtk4::Button::builder()
-            .label("Szczegóły")
-            .css_classes(["pill"])
-            .valign(gtk4::Align::Center)
-            .build();
+        let details = calcite::ui::button("Szczegóły", Kind::Tonal);
         let (this, name) = (store.clone(), pkg.name.clone());
         details.connect_clicked(move |_| this.open(Page::Package(name.clone())));
         row.append(&details);
@@ -113,17 +108,43 @@ fn lpm_row(store: &Rc<Store>, pkg: &Package, last: bool) -> gtk4::Box {
     row
 }
 
+fn best_card(store: &Rc<Store>, app: &App) -> gtk4::Box {
+    let card = gtk4::Box::builder().spacing(16).css_classes(["cl-card", "large"]).build();
+    card.append(&icon(Some(app), 64));
+    let text = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(2)
+        .valign(gtk4::Align::Center)
+        .hexpand(true)
+        .build();
+    text.append(&label("Najlepsze trafienie", "cl-small"));
+    text.append(&line(&app.name, "cl-heading"));
+    text.append(&line(&app.summary, "cl-body"));
+    card.append(&text);
+    let details = calcite::ui::button("Szczegóły", Kind::Tonal);
+    details.add_css_class("big");
+    let (this, id) = (store.clone(), app.id.clone());
+    details.connect_clicked(move |_| this.open(Page::Details(id.clone())));
+    card.append(&details);
+    let action = action_button(store, &app.id);
+    action.add_css_class("big");
+    action.add_css_class("primary");
+    action.add_css_class("always-primary");
+    card.append(&action);
+    card
+}
+
 pub fn build(store: &Rc<Store>, catalog: Rc<Catalog>, query: &str) -> gtk4::Widget {
     let page = column();
     let query_owned = query.to_string();
     let filter_idx = Rc::new(Cell::new(0usize));
 
-    let header = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Vertical)
-        .spacing(4)
-        .build();
-    header.append(&label(&format!("Wyniki dla „{query}”"), "page-title"));
-    let count_label = label("", "dim");
+    let header = gtk4::Box::builder().spacing(12).build();
+    let filter = Segmented::new(32, 13.0);
+    filter.set_items(FILTERS.iter().map(|(_, n)| Segment { label: n.to_string(), tooltip: String::new() }).collect(), 0);
+    header.append(&filter);
+    header.append(&calcite::ui::spacer());
+    let count_label = label("", "cl-dim");
     header.append(&count_label);
     page.append(&header);
 
@@ -131,24 +152,9 @@ pub fn build(store: &Rc<Store>, catalog: Rc<Catalog>, query: &str) -> gtk4::Widg
         page.append(&offline_banner());
     }
 
-    let filter_bar = gtk4::FlowBox::builder()
-        .selection_mode(gtk4::SelectionMode::None)
-        .column_spacing(8)
-        .row_spacing(8)
-        .build();
-    let mut filter_buttons = Vec::new();
-    for (i, (_, text)) in FILTERS.iter().enumerate() {
-        let btn = gtk4::Button::builder()
-            .label(*text)
-            .css_classes(["chip"])
-            .build();
-        if i == 0 {
-            btn.add_css_class("active");
-        }
-        filter_bar.insert(&btn, -1);
-        filter_buttons.push(btn);
-    }
-    page.append(&filter_bar);
+    // Najlepsze trafienie z katalogu dostaje własną kartę.
+    let best_box = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    page.append(&best_box);
 
     let apps_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
@@ -187,18 +193,15 @@ pub fn build(store: &Rc<Store>, catalog: Rc<Catalog>, query: &str) -> gtk4::Widg
                 .and_then(|r| r.ok())
                 .map(|r| r.packages.len())
                 .unwrap_or(0);
-            count_label.set_text(&format!(
-                "{} aplikacji Flatpak · {} pakietów z innych źródeł",
-                found_ids.len(),
-                lpm_count
-            ));
+            count_label.set_text(&format!("Wyniki: {}", found_ids.len() + lpm_count));
+            clear(&best_box);
 
             if !show_flatpak {
                 return;
             }
 
             let apps: Vec<&App> = found_ids.iter().take(8).filter_map(|id| catalog.get(id)).collect();
-            if apps.is_empty() {
+            let Some((best, rest)) = apps.split_first() else {
                 if source_filter == "flathub" {
                     apps_box.append(&status_view(
                         "edit-find-symbolic",
@@ -207,30 +210,22 @@ pub fn build(store: &Rc<Store>, catalog: Rc<Catalog>, query: &str) -> gtk4::Widg
                     ));
                 }
                 return;
+            };
+            best_box.append(&best_card(&store, best));
+            if rest.is_empty() {
+                return;
             }
-
-            let head = gtk4::Box::builder().spacing(12).build();
-            head.append(&line("Aplikacje", "heading"));
+            apps_box.append(&group(rest.iter().map(|app| flatpak_row(&store, app)).collect()));
             if found_ids.len() > apps.len() {
                 let all = gtk4::Button::builder()
                     .label(format!("Zobacz wszystkie ({})", found_ids.len()))
-                    .css_classes(["link"])
+                    .halign(gtk4::Align::Start)
+                    .css_classes(["cl-link"])
                     .build();
                 let (this, q) = (store.clone(), query.clone());
                 all.connect_clicked(move |_| this.open(Page::All(q.clone())));
-                head.append(&all);
+                apps_box.append(&all);
             }
-            apps_box.append(&head);
-
-            let panel = gtk4::Box::builder()
-                .orientation(gtk4::Orientation::Vertical)
-                .css_classes(["glass-panel"])
-                .build();
-            let last_idx = apps.len().saturating_sub(1);
-            for (i, app) in apps.iter().enumerate() {
-                panel.append(&flatpak_row(&store, app, i == last_idx));
-            }
-            apps_box.append(&panel);
         })
     };
 
@@ -261,16 +256,13 @@ pub fn build(store: &Rc<Store>, catalog: Rc<Catalog>, query: &str) -> gtk4::Widg
                 return true;
             }
 
-            let head = gtk4::Box::builder().spacing(12).build();
-            head.append(&line("Pakiety z innych źródeł", "heading"));
-            head.append(&label("Przez lpm · kliknij, aby zobaczyć warianty", "dim"));
-            out.append(&head);
+            out.append(&label("Z innych źródeł (lpm)", "cl-section"));
 
             match s.packages_for(&query) {
                 None => {
-                    let waiting = gtk4::Box::builder().spacing(12).css_classes(["waiting"]).build();
+                    let waiting = gtk4::Box::builder().spacing(12).build();
                     waiting.append(&gtk4::Spinner::builder().spinning(true).build());
-                    waiting.append(&label("Przeszukiwanie pozostałych źródeł…", "dim"));
+                    waiting.append(&label("Przeszukiwanie pozostałych źródeł…", "cl-dim"));
                     out.append(&waiting);
                 }
                 Some(Err(e)) => {
@@ -278,10 +270,7 @@ pub fn build(store: &Rc<Store>, catalog: Rc<Catalog>, query: &str) -> gtk4::Widg
                 }
                 Some(Ok(found)) => {
                     let flatpak_count = catalog.search(&query, &s.rank()).len();
-                    count_label.set_text(&format!(
-                        "{flatpak_count} aplikacji Flatpak · {} pakietów z innych źródeł",
-                        found.packages.len()
-                    ));
+                    count_label.set_text(&format!("Wyniki: {}", flatpak_count + found.packages.len()));
                     let matching: Vec<&Package> = found
                         .packages
                         .iter()
@@ -298,15 +287,7 @@ pub fn build(store: &Rc<Store>, catalog: Rc<Catalog>, query: &str) -> gtk4::Widg
                             "Zmień filtr źródła albo wpisz inne zapytanie.",
                         ));
                     } else {
-                        let panel = gtk4::Box::builder()
-                            .orientation(gtk4::Orientation::Vertical)
-                            .css_classes(["glass-panel"])
-                            .build();
-                        let last_idx = matching.len().saturating_sub(1);
-                        for (i, pkg) in matching.iter().enumerate() {
-                            panel.append(&lpm_row(&store, pkg, i == last_idx));
-                        }
-                        out.append(&panel);
+                        out.append(&group(matching.iter().map(|pkg| lpm_row(&store, pkg)).collect()));
                     }
                     if !found.errors.is_empty() {
                         out.append(&label(
@@ -329,28 +310,17 @@ pub fn build(store: &Rc<Store>, catalog: Rc<Catalog>, query: &str) -> gtk4::Widg
         store.watchers.borrow_mut().push(Box::new(move |s| f(s)));
     }
 
-    let buttons_rc = Rc::new(filter_buttons);
-    for (i, btn) in buttons_rc.iter().enumerate() {
-        let filter_idx = filter_idx.clone();
-        let buttons_rc = buttons_rc.clone();
-        let render_flatpaks = render_flatpaks.clone();
-        let render_lpm_rc = render_lpm_rc.clone();
-        let shown_lpm = shown_lpm.clone();
-        let store = store.clone();
-        btn.connect_clicked(move |_| {
-            filter_idx.set(i);
-            shown_lpm.set(None);
-            for (j, b) in buttons_rc.iter().enumerate() {
-                if i == j {
-                    b.add_css_class("active");
-                } else {
-                    b.remove_css_class("active");
-                }
-            }
-            render_flatpaks();
-            render_lpm_rc(&store);
-        });
-    }
+    let bar = filter.downgrade();
+    let store_pick = store.clone();
+    filter.connect_picked(move |i| {
+        if let Some(bar) = bar.upgrade() {
+            bar.select(i);
+        }
+        filter_idx.set(i);
+        shown_lpm.set(None);
+        render_flatpaks();
+        render_lpm_rc(&store_pick);
+    });
 
     scrolled(&page).upcast()
 }
