@@ -5,33 +5,19 @@ use std::rc::Rc;
 use gtk4::prelude::*;
 
 use super::widgets::status_view;
-use super::{Page, Store, categories, details, files, home, installed, packages, search};
+use super::{Page, Store, categories, davinci, details, files, home, installed, packages, search};
 
 pub fn build(store: &Rc<Store>, page: &Page) -> gtk4::Widget {
     // Strony niezależne od katalogu Flathuba.
     match page {
         Page::Package(name) => return packages::details(store, name),
         Page::Files => return files::page(store),
+        Page::DaVinci => return davinci::build(store),
         _ => {}
     }
 
     if store.loading.get() {
-        let wrap = gtk4::Box::builder()
-            .orientation(gtk4::Orientation::Vertical)
-            .spacing(14)
-            .halign(gtk4::Align::Center)
-            .valign(gtk4::Align::Center)
-            .vexpand(true)
-            .build();
-        let spinner = gtk4::Spinner::builder()
-            .spinning(true)
-            .width_request(32)
-            .height_request(32)
-            .halign(gtk4::Align::Center)
-            .build();
-        wrap.append(&spinner);
-        wrap.append(&super::widgets::label("Wczytywanie katalogu aplikacji…", "dim"));
-        return wrap.upcast();
+        return home::loading_skeleton();
     }
 
     let catalog = store.catalog.borrow().clone();
@@ -73,6 +59,6 @@ pub fn build(store: &Rc<Store>, page: &Page) -> gtk4::Widget {
             Some(app) => details::build(store, &catalog, app),
             None => status_view("dialog-question-symbolic", "Nie ma takiej aplikacji", id).upcast(),
         },
-        Page::Package(_) | Page::Files => gtk4::Box::default().upcast(),
+        Page::Package(_) | Page::Files | Page::DaVinci => gtk4::Box::default().upcast(),
     }
 }

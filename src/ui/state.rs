@@ -23,6 +23,8 @@ pub enum Page {
     Package(String),
     /// Instalacja z pliku.
     Files,
+    /// Pomocnik instalacji i naprawy DaVinci Resolve.
+    DaVinci,
     Favorites,
     Installed,
     Updates,
@@ -41,7 +43,7 @@ impl Page {
             Page::Category(key, _) => group_index_for_category(key),
             Page::Installed | Page::Files => Some(5),
             Page::Updates => Some(6),
-            Page::Categories | Page::Search(_) | Page::All(_) | Page::Package(_) | Page::Details(_) | Page::Favorites | Page::Group(_) => None,
+            Page::Categories | Page::Search(_) | Page::All(_) | Page::Package(_) | Page::Details(_) | Page::Favorites | Page::Group(_) | Page::DaVinci => None,
         }
     }
 
@@ -60,6 +62,7 @@ impl Page {
             Page::Installed => "Zainstalowane",
             Page::Updates => "Aktualizacje",
             Page::Files => "Pliki",
+            Page::DaVinci => "DaVinci Resolve",
             Page::Package(_) => "Pakiet",
             Page::Details(_) => "Wstecz",
             Page::Group(_) => "Wstecz",

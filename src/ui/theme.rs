@@ -838,6 +838,70 @@ button.cat-bento-7 {{ background-image: linear-gradient(135deg, #10b981, #0d9488
   font-weight: 600;
 }}
 
+/* Szkielet ładowania (nigdy pustego okna) */
+.skel-status-pill {{
+  background: {glass};
+  border: 1px solid {border};
+  border-radius: 999px;
+  padding: 7px 14px;
+}}
+
+.skel-line {{
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+}}
+
+.skel-icon {{
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 12px;
+}}
+
+.skel-pill {{
+  background: rgba(255, 255, 255, 0.28);
+  border-radius: 999px;
+}}
+
+.skel-line-soft {{
+  background: {glass_hover};
+  border-radius: 999px;
+}}
+
+.skel-icon-soft {{
+  background: {glass_hover};
+  border-radius: 12px;
+}}
+
+.skel-pill-soft {{
+  background: {glass};
+  border: 1px solid {border};
+  border-radius: 999px;
+}}
+
+/* DaVinci Resolve Helper */
+.davinci-hero {{
+  border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  padding: 22px 26px;
+  color: #ffffff;
+  background-image:
+    radial-gradient(ellipse 80% 95% at 86% 24%, rgba(244, 63, 94, 0.56), transparent 62%),
+    radial-gradient(ellipse 65% 85% at 62% 88%, rgba(99, 102, 241, 0.54), transparent 60%),
+    linear-gradient(135deg, #101322 0%, #1d1530 55%, #161826 100%);
+}}
+
+.davinci-card {{
+  background: {glass};
+  border: 1px solid {border};
+  border-radius: 18px;
+  padding: 18px 20px;
+}}
+
+.davinci-log {{
+  padding: 12px;
+  border-radius: 12px;
+  background: {shot_bg};
+}}
+
 button.shortcut-chip {{
   min-height: 44px;
   padding: 0 18px;

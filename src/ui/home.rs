@@ -337,6 +337,35 @@ pub fn build(store: &Rc<Store>, catalog: &Catalog) -> gtk4::Widget {
     // Baner kolekcji startowej
     page.append(&collection_banner(store, catalog));
 
+    // Karta pomocnika DaVinci Resolve (instalacja, naprawa skrótów i pluginy)
+    let dv = gtk4::Box::builder()
+        .spacing(18)
+        .css_classes(["davinci-hero"])
+        .valign(gtk4::Align::Center)
+        .build();
+    let dv_text = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(3)
+        .hexpand(true)
+        .valign(gtk4::Align::Center)
+        .build();
+    dv_text.append(&label("NARZĘDZIE SYSTEMOWE · VIDEO PRO", "hero-kicker"));
+    dv_text.append(&label("DaVinci Resolve Helper", "heading"));
+    dv_text.append(&label(
+        "Instalacja, naprawa klawiatury (XCB + KDE appmenu), pluginy .fuse/.drfx i diagnostyka logów.",
+        "hero-app-sub",
+    ));
+    dv.append(&dv_text);
+    let dv_btn = gtk4::Button::builder()
+        .label("Otwórz")
+        .css_classes(["pill", "on-hero"])
+        .valign(gtk4::Align::Center)
+        .build();
+    let this = store.clone();
+    dv_btn.connect_clicked(move |_| this.open(Page::DaVinci));
+    dv.append(&dv_btn);
+    page.append(&dv);
+
     // Półka 4 kart „Niezbędnik twórcy i gracza”
     let shelf: Vec<&App> = popular.iter().skip(6).take(4).map(|p| p.1).collect();
     if !shelf.is_empty() {
@@ -381,6 +410,186 @@ pub fn build(store: &Rc<Store>, catalog: &Catalog) -> gtk4::Widget {
         }
         page.append(&grid);
     }
+
+    scrolled(&page).upcast()
+}
+
+/// Bogaty szkielet strony „Odkrywaj” wyświetlany przez pierwsze sekundy ładowania katalogu,
+/// żeby okno nigdy nie było puste z samym paskiem bocznym.
+pub fn loading_skeleton() -> gtk4::Widget {
+    let page = column();
+    page.set_spacing(26);
+
+    // Nagłówek + dyskretna pigułka statusu
+    let head = gtk4::Box::builder().spacing(12).build();
+    let head_wrap = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(2)
+        .hexpand(true)
+        .build();
+    head_wrap.append(&label("WYBÓR DLA CRYSTALOS", "eyebrow"));
+    head_wrap.append(&label("Odkrywaj", "page-title"));
+    head.append(&head_wrap);
+
+    let status = gtk4::Box::builder()
+        .spacing(8)
+        .valign(gtk4::Align::End)
+        .css_classes(["skel-status-pill"])
+        .build();
+    let spinner = gtk4::Spinner::builder()
+        .spinning(true)
+        .width_request(14)
+        .height_request(14)
+        .build();
+    status.append(&spinner);
+    status.append(&label("Wczytywanie katalogu…", "dim"));
+    head.append(&status);
+    page.append(&head);
+
+    // Asymetryczne karty Hero 3:2
+    let hero_grid = gtk4::Grid::builder()
+        .column_spacing(16)
+        .column_homogeneous(true)
+        .build();
+    for (col, span, cls) in [(0, 3, "hero-cat-0"), (3, 2, "hero-cat-1")] {
+        let card = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .css_classes(["hero-card", cls])
+            .hexpand(true)
+            .build();
+        let top = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .spacing(12)
+            .vexpand(true)
+            .css_classes(["hero-top"])
+            .build();
+        top.append(
+            &gtk4::Box::builder()
+                .width_request(110)
+                .height_request(12)
+                .halign(gtk4::Align::Start)
+                .css_classes(["skel-line"])
+                .build(),
+        );
+        top.append(
+            &gtk4::Box::builder()
+                .width_request(if span == 3 { 310 } else { 190 })
+                .height_request(28)
+                .halign(gtk4::Align::Start)
+                .css_classes(["skel-line"])
+                .build(),
+        );
+        top.append(
+            &gtk4::Box::builder()
+                .width_request(if span == 3 { 240 } else { 150 })
+                .height_request(14)
+                .halign(gtk4::Align::Start)
+                .css_classes(["skel-line"])
+                .build(),
+        );
+        card.append(&top);
+
+        let bottom = gtk4::Box::builder()
+            .spacing(12)
+            .css_classes(["hero-frosted"])
+            .build();
+        bottom.append(
+            &gtk4::Box::builder()
+                .width_request(44)
+                .height_request(44)
+                .css_classes(["skel-icon"])
+                .build(),
+        );
+        let meta = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .spacing(6)
+            .valign(gtk4::Align::Center)
+            .hexpand(true)
+            .build();
+        meta.append(
+            &gtk4::Box::builder()
+                .width_request(120)
+                .height_request(13)
+                .halign(gtk4::Align::Start)
+                .css_classes(["skel-line"])
+                .build(),
+        );
+        meta.append(
+            &gtk4::Box::builder()
+                .width_request(170)
+                .height_request(11)
+                .halign(gtk4::Align::Start)
+                .css_classes(["skel-line"])
+                .build(),
+        );
+        bottom.append(&meta);
+        bottom.append(
+            &gtk4::Box::builder()
+                .width_request(82)
+                .height_request(36)
+                .valign(gtk4::Align::Center)
+                .css_classes(["skel-pill"])
+                .build(),
+        );
+        card.append(&bottom);
+        hero_grid.attach(&card, col, 0, span, 1);
+    }
+    page.append(&hero_grid);
+
+    // Szkielet rankingu „Najczęściej pobierane” (2x3)
+    page.append(&label("Najczęściej pobierane", "heading"));
+    let chart = gtk4::Grid::builder()
+        .column_spacing(32)
+        .column_homogeneous(true)
+        .build();
+    for i in 0..6 {
+        let row = gtk4::Box::builder()
+            .spacing(14)
+            .css_classes(["ranked-row"])
+            .build();
+        row.append(&label(&(i + 1).to_string(), "rank-num"));
+        row.append(
+            &gtk4::Box::builder()
+                .width_request(48)
+                .height_request(48)
+                .valign(gtk4::Align::Center)
+                .css_classes(["skel-icon-soft"])
+                .build(),
+        );
+        let text = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .spacing(7)
+            .valign(gtk4::Align::Center)
+            .hexpand(true)
+            .build();
+        text.append(
+            &gtk4::Box::builder()
+                .width_request(130)
+                .height_request(13)
+                .halign(gtk4::Align::Start)
+                .css_classes(["skel-line-soft"])
+                .build(),
+        );
+        text.append(
+            &gtk4::Box::builder()
+                .width_request(195)
+                .height_request(11)
+                .halign(gtk4::Align::Start)
+                .css_classes(["skel-line-soft"])
+                .build(),
+        );
+        row.append(&text);
+        row.append(
+            &gtk4::Box::builder()
+                .width_request(86)
+                .height_request(36)
+                .valign(gtk4::Align::Center)
+                .css_classes(["skel-pill-soft"])
+                .build(),
+        );
+        chart.attach(&row, (i % 2) as i32, (i / 2) as i32, 1, 1);
+    }
+    page.append(&chart);
 
     scrolled(&page).upcast()
 }

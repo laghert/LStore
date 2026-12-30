@@ -1,6 +1,7 @@
 //! Okno, pasek boczny, nawigacja i stan aplikacji LStore (kierunek D).
 
 mod categories;
+mod davinci;
 mod details;
 mod files;
 mod home;
@@ -424,6 +425,7 @@ impl Store {
             "updates" | "aktualizacje" => Page::Updates,
             "favorites" | "ulubione" => Page::Favorites,
             "files" | "pliki" => Page::Files,
+            "davinci" | "resolve" => Page::DaVinci,
             s if s.starts_with("group:") => {
                 let g = match &s[6..] {
                     "creative" => "creative",
