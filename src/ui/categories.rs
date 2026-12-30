@@ -230,7 +230,14 @@ pub fn build_group(store: &Rc<Store>, catalog: Rc<Catalog>, group_id: &str) -> g
 
 pub fn build_all_categories(store: &Rc<Store>, catalog: &Catalog) -> gtk4::Widget {
     let page = column();
-    page.append(&label("Kategorie", "page-title"));
+    let head = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(2)
+        .build();
+    head.append(&super::widgets::label("PRZEGLĄDAJ CAŁY KATALOG", "eyebrow"));
+    head.append(&label("Kategorie", "page-title"));
+    page.append(&head);
+
     let grid = gtk4::Grid::builder()
         .row_spacing(14)
         .column_spacing(14)
@@ -241,12 +248,14 @@ pub fn build_all_categories(store: &Rc<Store>, catalog: &Catalog) -> gtk4::Widge
         let inner = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Vertical)
             .spacing(6)
+            .valign(gtk4::Align::End)
             .build();
-        inner.append(&line(title, "name"));
-        inner.append(&label(&format!("{count} aplikacji"), "dim"));
+        inner.append(&label(&format!("{count} aplikacji"), "cat-bento-sub"));
+        inner.append(&line(title, "cat-bento-title"));
+        let cls = format!("cat-bento-{}", i % 8);
         let card = gtk4::Button::builder()
             .child(&inner)
-            .css_classes(["shortcut-chip"])
+            .css_classes(["cat-bento", cls.as_str()])
             .hexpand(true)
             .build();
         let this = store.clone();

@@ -149,31 +149,31 @@ pub fn build_css(mode: Mode, accent: &str) -> String {
         warn_fg,
     ) = match mode {
         Mode::Dark => (
-            "#101217",
-            "#f2f3f7",
+            "#14151a",
+            "#f5f5f8",
             "#c9ccd6",
-            "#a9adba",
-            "rgba(255, 255, 255, 0.06)",
-            "rgba(255, 255, 255, 0.04)",
-            "rgba(255, 255, 255, 0.10)",
-            "rgba(255, 255, 255, 0.09)",
-            "rgba(255, 255, 255, 0.16)",
-            "#ffffff",
-            "#0e1015",
-            "rgba(255, 255, 255, 0.16)",
-            "#ffffff",
-            "#101217",
-            "#ffffff",
+            "#a0a4b4",
+            "rgba(255, 255, 255, 0.055)",
+            "rgba(255, 255, 255, 0.035)",
+            "rgba(255, 255, 255, 0.095)",
+            "rgba(255, 255, 255, 0.085)",
+            "rgba(255, 255, 255, 0.15)",
             "rgba(255, 255, 255, 0.12)",
+            "#f5f5f8",
+            "rgba(255, 255, 255, 0.16)",
             "#ffffff",
-            "rgba(255, 255, 255, 0.19)",
-            "#828796",
+            "#ef4444",
+            "#ffffff",
+            "rgba(255, 255, 255, 0.10)",
+            "#f5f5f8",
+            "rgba(255, 255, 255, 0.16)",
+            "#7a7f90",
             "rgba(255, 95, 87, 0.14)",
             "#ff8f8a",
-            "#222631",
-            "#f2f3f7",
-            "rgba(255, 255, 255, 0.05)",
-            "rgba(255, 255, 255, 0.06)",
+            "#1f222c",
+            "#f5f5f8",
+            "rgba(255, 255, 255, 0.045)",
+            "rgba(255, 255, 255, 0.075)",
             "rgba(255, 255, 255, 0.10)",
             "#8ec5ff",
             "#ffd180",
@@ -185,33 +185,33 @@ pub fn build_css(mode: Mode, accent: &str) -> String {
             "#ffd180",
         ),
         Mode::Light => (
-            "#eef0f5",
-            "#14171f",
+            "#f4f5f8",
+            "#12141a",
             "#3c4252",
-            "#5c6375",
-            "rgba(255, 255, 255, 0.78)",
-            "rgba(255, 255, 255, 0.56)",
-            "rgba(255, 255, 255, 0.96)",
-            "rgba(16, 18, 23, 0.10)",
-            "rgba(16, 18, 23, 0.18)",
-            "#14171f",
+            "#575d6d",
+            "rgba(255, 255, 255, 0.86)",
+            "rgba(255, 255, 255, 0.62)",
+            "rgba(255, 255, 255, 0.98)",
+            "rgba(18, 20, 26, 0.08)",
+            "rgba(18, 20, 26, 0.15)",
+            "rgba(18, 20, 26, 0.08)",
+            "#12141a",
+            "rgba(18, 20, 26, 0.10)",
+            "#12141a",
+            "#ef4444",
             "#ffffff",
-            "rgba(16, 18, 23, 0.11)",
-            "#14171f",
-            "#ffffff",
-            "#14171f",
-            "rgba(16, 18, 23, 0.08)",
-            "#14171f",
-            "rgba(16, 18, 23, 0.14)",
-            "#8d93a3",
-            "rgba(217, 48, 37, 0.11)",
+            "rgba(18, 20, 26, 0.07)",
+            "#12141a",
+            "rgba(18, 20, 26, 0.12)",
+            "#83899a",
+            "rgba(217, 48, 37, 0.10)",
             "#b42318",
             "#1e222b",
             "#f5f7fb",
-            "rgba(16, 18, 23, 0.06)",
-            "rgba(255, 255, 255, 0.85)",
-            "rgba(16, 18, 23, 0.10)",
-            "#185abc",
+            "rgba(18, 20, 26, 0.05)",
+            "rgba(255, 255, 255, 0.90)",
+            "rgba(18, 20, 26, 0.10)",
+            "#1d4ed8",
             "#9a5800",
             "#006080",
             "#166534",
@@ -620,31 +620,73 @@ button.row-open:hover {{
   background: {glass_hover};
 }}
 
-/* Karty polecane (Odkrywaj i Kategorie) */
+/* Karty polecane (Apple App Store editorial hero) */
 .hero-card {{
-  border-radius: 26px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  padding: 24px;
-  min-height: 276px;
+  border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  padding: 0;
+  min-height: 296px;
   color: #ffffff;
+  overflow: hidden;
 }}
 
-.hero-cat-0 {{ background: #1f3a5f; }}
-.hero-cat-1 {{ background: #5a2a3c; }}
-.hero-cat-2 {{ background: #3a244d; }}
-.hero-cat-3 {{ background: #1f4d43; }}
-.hero-cat-4 {{ background: #4a3520; }}
+.hero-top {{
+  padding: 24px 26px 18px 26px;
+}}
+
+.hero-frosted {{
+  background: rgba(14, 16, 22, 0.56);
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+  padding: 14px 22px;
+}}
+
+.hero-cat-0 {{
+  background-image:
+    radial-gradient(ellipse 80% 85% at 85% 25%, rgba(255, 138, 44, 0.72), transparent 62%),
+    radial-gradient(ellipse 70% 85% at 82% 85%, rgba(56, 189, 248, 0.52), transparent 62%),
+    linear-gradient(135deg, #0b1020 0%, #141a33 52%, #1d152a 100%);
+}}
+.hero-cat-1 {{
+  background-image:
+    radial-gradient(ellipse 85% 85% at 85% 20%, rgba(244, 114, 182, 0.72), transparent 62%),
+    radial-gradient(ellipse 65% 80% at 65% 90%, rgba(139, 92, 246, 0.65), transparent 60%),
+    linear-gradient(135deg, #1a0e26 0%, #2a1438 55%, #16182c 100%);
+}}
+.hero-cat-2 {{
+  background-image:
+    radial-gradient(ellipse 80% 85% at 80% 28%, rgba(45, 212, 191, 0.65), transparent 62%),
+    radial-gradient(ellipse 60% 70% at 60% 90%, rgba(59, 130, 246, 0.55), transparent 60%),
+    linear-gradient(135deg, #071b24 0%, #0d2b36 55%, #0f172a 100%);
+}}
+.hero-cat-3 {{
+  background-image:
+    radial-gradient(ellipse 80% 85% at 80% 25%, rgba(96, 165, 250, 0.65), transparent 62%),
+    linear-gradient(135deg, #0e172a 0%, #1e293b 55%, #172554 100%);
+}}
+.hero-cat-4 {{
+  background-image:
+    radial-gradient(ellipse 80% 85% at 80% 25%, rgba(251, 191, 36, 0.55), transparent 62%),
+    linear-gradient(135deg, #1c1917 0%, #292524 55%, #3f2817 100%);
+}}
+
+.eyebrow {{
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: {fg_muted};
+}}
 
 .hero-kicker {{
-  font-size: 13px;
-  font-weight: 600;
-  color: rgba(255, 255, 255, 0.88);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: rgba(255, 255, 255, 0.86);
 }}
 
 .hero-title {{
-  font-size: 28px;
+  font-size: 27px;
   font-weight: 800;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.025em;
   color: #ffffff;
 }}
 
@@ -654,12 +696,146 @@ button.row-open:hover {{
   color: #ffffff;
 }}
 
+.hero-app-sub {{
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.78);
+}}
+
+.collection-banner {{
+  border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  padding: 24px 26px;
+  color: #ffffff;
+  background-image:
+    radial-gradient(ellipse 75% 90% at 85% 30%, rgba(45, 212, 191, 0.60), transparent 60%),
+    radial-gradient(ellipse 60% 80% at 62% 90%, rgba(59, 130, 246, 0.52), transparent 60%),
+    linear-gradient(135deg, #071b24 0%, #0d2b36 55%, #0f172a 100%);
+}}
+
+.shelf-card {{
+  background: {glass};
+  border: 1px solid {border};
+  border-radius: 18px;
+  padding: 16px;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}}
+
+.shelf-card:hover {{
+  background: {glass_hover};
+  border-color: {border_strong};
+}}
+
+/* Strona aplikacji — ambient header + metadata strip */
+.detail-hero {{
+  background-image:
+    radial-gradient(ellipse 65% 110% at 12% 0%, rgba(168, 85, 247, 0.24), transparent 66%),
+    radial-gradient(ellipse 55% 90% at 86% 10%, rgba(59, 130, 246, 0.20), transparent 65%);
+  border-radius: 22px;
+  border: 1px solid {border};
+  padding: 22px 24px;
+}}
+
+.verified-pill {{
+  background: rgba(34, 197, 94, 0.15);
+  color: {ok_fg};
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 11px;
+  font-weight: 700;
+}}
+
+.meta-strip {{
+  border-top: 1px solid {border};
+  border-bottom: 1px solid {border};
+  padding: 14px 4px;
+}}
+
+.meta-cell {{
+  padding: 2px 12px;
+  border-right: 1px solid {border};
+}}
+
+.meta-cell-last {{
+  padding: 2px 12px;
+}}
+
+.meta-label {{
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: {fg_muted};
+}}
+
+.meta-value {{
+  font-size: 18px;
+  font-weight: 800;
+  color: {fg};
+}}
+
+.meta-value-ok {{
+  font-size: 16px;
+  font-weight: 800;
+  color: {ok_fg};
+}}
+
+.all-done-card {{
+  border-radius: 20px;
+  padding: 22px 24px;
+  border: 1px solid rgba(34, 197, 94, 0.28);
+  background-image: linear-gradient(135deg, rgba(34, 197, 94, 0.13), rgba(59, 130, 246, 0.06));
+}}
+
+/* Kafelki kategorii bento */
+button.cat-bento {{
+  min-height: 116px;
+  padding: 20px 22px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  font-weight: 700;
+}}
+
+button.cat-bento-0 {{ background-image: linear-gradient(135deg, #ec4899, #8b5cf6); }}
+button.cat-bento-1 {{ background-image: linear-gradient(135deg, #f97316, #db2777); }}
+button.cat-bento-2 {{ background-image: linear-gradient(135deg, #3b82f6, #0ea5e9); }}
+button.cat-bento-3 {{ background-image: linear-gradient(135deg, #6366f1, #312e81); }}
+button.cat-bento-4 {{ background-image: linear-gradient(135deg, #14b8a6, #2563eb); }}
+button.cat-bento-5 {{ background-image: linear-gradient(135deg, #f97316, #ef4444); }}
+button.cat-bento-6 {{ background-image: linear-gradient(135deg, #64748b, #334155); }}
+button.cat-bento-7 {{ background-image: linear-gradient(135deg, #10b981, #0d9488); }}
+
+.cat-bento-title {{
+  font-size: 20px;
+  font-weight: 800;
+  color: #ffffff;
+}}
+
+.cat-bento-sub {{
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.85);
+}}
+
 .cat-featured {{
-  border-radius: 26px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: #3a244d;
+  border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background-image:
+    radial-gradient(ellipse 80% 90% at 85% 25%, rgba(168, 85, 247, 0.65), transparent 62%),
+    linear-gradient(135deg, #1a0e26 0%, #2e1842 55%, #181a2e 100%);
   padding: 22px 24px;
   color: #ffffff;
+}}
+
+.status-dot-ok {{
+  color: {ok_fg};
+  font-size: 12px;
+  font-weight: 600;
+}}
+
+.status-dot-offline {{
+  color: {warn_fg};
+  font-size: 12px;
+  font-weight: 600;
 }}
 
 button.shortcut-chip {{

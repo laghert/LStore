@@ -200,11 +200,25 @@ pub fn build(store: &Rc<Store>, catalog: Rc<Catalog>, query: &str) -> gtk4::Widg
             let apps: Vec<&App> = found_ids.iter().take(8).filter_map(|id| catalog.get(id)).collect();
             if apps.is_empty() {
                 if source_filter == "flathub" {
-                    apps_box.append(&status_view(
-                        "edit-find-symbolic",
-                        "Brak aplikacji Flatpak",
-                        &format!("Nie znaleziono aplikacji dla „{query}”."),
-                    ));
+                    let box_ = gtk4::Box::builder()
+                        .orientation(gtk4::Orientation::Vertical)
+                        .spacing(12)
+                        .css_classes(["info-card"])
+                        .build();
+                    box_.append(&label("Nie znaleziono dokładnego dopasowania", "section-title"));
+                    box_.append(&label("Zamiast pustego ekranu wypróbuj popularne hasła:", "dim"));
+                    let pills = gtk4::Box::builder().spacing(8).build();
+                    for term in ["Przeglądarka", "Grafika", "Wideo", "Notatki", "Gry"] {
+                        let b = gtk4::Button::builder()
+                            .label(term)
+                            .css_classes(["chip"])
+                            .build();
+                        let this = store.clone();
+                        b.connect_clicked(move |_| this.open(Page::Search(term.to_string())));
+                        pills.append(&b);
+                    }
+                    box_.append(&pills);
+                    apps_box.append(&box_);
                 }
                 return;
             }

@@ -390,11 +390,38 @@ pub fn build_updates(store: &Rc<Store>, catalog: &Catalog) -> gtk4::Widget {
     }
 
     if updates.is_empty() {
-        page.append(&status_view(
-            "emblem-ok-symbolic",
-            "Wszystko aktualne",
-            "Nowe wersje aplikacji pojawią się tutaj automatycznie.",
+        let card = gtk4::Box::builder()
+            .spacing(18)
+            .css_classes(["all-done-card"])
+            .build();
+        let icon_img = gtk4::Image::builder()
+            .icon_name("emblem-ok-symbolic")
+            .pixel_size(36)
+            .css_classes(["ok-text"])
+            .valign(gtk4::Align::Center)
+            .build();
+        card.append(&icon_img);
+        let text = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .spacing(4)
+            .hexpand(true)
+            .valign(gtk4::Align::Center)
+            .build();
+        text.append(&label("Wszystko jest aktualne", "section-title"));
+        text.append(&label(
+            "Twoje aplikacje mają najnowsze poprawki. Nowe wersje pojawią się tutaj automatycznie.",
+            "dim",
         ));
+        card.append(&text);
+        let discover_btn = gtk4::Button::builder()
+            .label("Odkrywaj")
+            .css_classes(["pill", "ghost"])
+            .valign(gtk4::Align::Center)
+            .build();
+        let this = store.clone();
+        discover_btn.connect_clicked(move |_| this.open(Page::Home));
+        card.append(&discover_btn);
+        page.append(&card);
     } else {
         let panel = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Vertical)
